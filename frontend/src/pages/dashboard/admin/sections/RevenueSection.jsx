@@ -835,23 +835,23 @@ export default function RevenueSection() {
   // ═══════════════════════════════════════════════════════════
   // BOOST PACKAGES
   // ═══════════════════════════════════════════════════════════
-  const updateBoostPrice = (key, price) =>
-    withBusy(`boost-${key}`, async () => {
-      const res = await updateBoostPackagePriceAsync(key, price);
+  const updateBoostPrice = (id, price) =>
+    withBusy(`boost-${id}`, async () => {
+      const res = await updateBoostPackagePriceAsync(id, price);
       if (res.ok) flashSaved();
       return res;
     });
 
-  const renameBoost = (key, name) =>
-    withBusy(`boost-name-${key}`, async () => {
-      const res = await renameBoostPackageAsync(key, name);
+  const renameBoost = (id, name) =>
+    withBusy(`boost-name-${id}`, async () => {
+      const res = await renameBoostPackageAsync(id, name);
       if (res.ok) flashSaved();
       return res;
     });
 
-  const toggleBoost = (key) =>
-    withBusy(`boost-toggle-${key}`, async () => {
-      const res = await toggleBoostPackageActiveAsync(key);
+  const toggleBoost = (id) =>
+    withBusy(`boost-toggle-${id}`, async () => {
+      const res = await toggleBoostPackageActiveAsync(id);
       if (res.ok) flashSaved();
       return res;
     });
@@ -863,8 +863,8 @@ export default function RevenueSection() {
       )
     )
       return;
-    withBusy(`boost-del-${pkg.key}`, async () => {
-      const res = await removeBoostPackageAsync(pkg.key);
+    withBusy(`boost-del-${pkg.id}`, async () => {
+      const res = await removeBoostPackageAsync(pkg.id);
       if (res.ok) showFlash(t("Package imefutwa.", "Package deleted."));
       return res;
     });
@@ -1699,13 +1699,13 @@ export default function RevenueSection() {
                   key={pkg.id}
                   pkg={pkg}
                   lang={lang}
-                  onUpdateName={(name) => renameBoost(pkg.key, name)}
-                  onUpdatePrice={(v) => updateBoostPrice(pkg.key, v)}
-                  onToggle={() => toggleBoost(pkg.key)}
+                  onUpdateName={(name) => renameBoost(pkg.id, name)}
+                  onUpdatePrice={(v) => updateBoostPrice(pkg.id, v)}
+                  onToggle={() => toggleBoost(pkg.id)}
                   onDelete={() => handleDeleteBoostPackage(pkg)}
-                  isToggling={!!busy[`boost-toggle-${pkg.key}`]}
-                  isDeleting={!!busy[`boost-del-${pkg.key}`]}
-                  isUpdatingName={!!busy[`boost-name-${pkg.key}`]}
+                  isToggling={!!busy[`boost-toggle-${pkg.id}`]}
+                  isDeleting={!!busy[`boost-del-${pkg.id}`]}
+                  isUpdatingName={!!busy[`boost-name-${pkg.id}`]}
                   accentColor={COLORS.gold}
                   t={t}
                 />

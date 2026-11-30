@@ -127,6 +127,9 @@ export default function PackageRow({
   showDelete = true,
   t,
 }) {
+  // Hali ikikosekana, usionyeshe "imewashwa".
+  const active = Boolean(pkg.isActive ?? pkg.is_active ?? pkg.active ?? false);
+
   return (
     <div className="py-3 flex items-center gap-2 flex-wrap">
       {/* Jina + muda */}
@@ -167,15 +170,15 @@ export default function PackageRow({
         <button
           type="button"
           role="switch"
-          aria-checked={pkg.isActive ?? pkg.active ?? true}
+          aria-checked={active}
           onClick={onToggle}
           disabled={isToggling}
           className="relative inline-flex items-center h-5 w-9 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-          style={{ background: (pkg.isActive ?? pkg.active ?? true) ? COLORS.green : COLORS.sandLine }}
+          style={{ background: active ? COLORS.green : COLORS.sandLine }}
         >
           <span
             className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow transform transition-transform"
-            style={{ transform: (pkg.isActive ?? pkg.active ?? true) ? "translateX(18px)" : "translateX(3px)" }}
+            style={{ transform: active ? "translateX(18px)" : "translateX(3px)" }}
           />
         </button>
 

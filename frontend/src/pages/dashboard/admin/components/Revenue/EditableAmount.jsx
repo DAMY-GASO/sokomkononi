@@ -23,7 +23,8 @@ export default function EditableAmount({ value, onSave, prefix = "TZS ", error =
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
 
-  const safeValue = value ?? 0;
+  // Inapokea namba au string ya DRF kama "5000.00" (TZS bila senti).
+  const safeValue = Math.round(Number(value) || 0);
   const errMsg = localError || (error ? String(error) : "");
 
   const startEditing = () => {

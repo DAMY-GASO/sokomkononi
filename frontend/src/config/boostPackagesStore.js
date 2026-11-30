@@ -161,26 +161,26 @@ export function updateBoostPackageAsync(id, patch) {
   });
 }
 
-export function updateBoostPackagePriceAsync(key, price) {
+export function updateBoostPackagePriceAsync(id, price) {
   return tracked(async () => {
     const num = Number(price);
     if (!Number.isFinite(num) || num < 0) {
       return { ok: false, error: new Error("price must be a positive number") };
     }
-    const target = getBoostPackage(key);
+    const target = read().find((p) => p.id === id);
     if (!target) {
-      return { ok: false, error: new Error(`Package "${key}" not found`) };
+      return { ok: false, error: new Error(`Package "${id}" not found`) };
     }
     if (typeof target.id !== "number") {
       return {
         ok: false,
-        error: new Error(`Package "${key}" has no backend id — hydrate first`),
+        error: new Error(`Package "${id}" has no backend id — hydrate first`),
       };
     }
     try {
       const raw = await boostPackagesApi.update(target.id, { price: num });
       const updated = norm(raw) || { ...target, price: num };
-      write(read().map((p) => (p.key === key ? updated : p)));
+      write(read().map((p) => (p.id === id ? updated : p)));
       return { ok: true, package: updated };
     } catch (err) {
       return { ok: false, error: err };
@@ -188,44 +188,44 @@ export function updateBoostPackagePriceAsync(key, price) {
   });
 }
 
-export function renameBoostPackageAsync(key, name) {
+export function renameBoostPackageAsync(id, name) {
   return tracked(async () => {
     const clean = (name || "").trim();
     if (!clean) return { ok: false, error: new Error("Name required") };
 
-    const target = getBoostPackage(key);
+    const target = read().find((p) => p.id === id);
     if (!target)
-      return { ok: false, error: new Error(`Package "${key}" not found`) };
+      return { ok: false, error: new Error(`Package "${id}" not found`) };
     if (typeof target.id !== "number") {
       return { ok: false, error: new Error("Package has no backend id") };
     }
 
-    write(read().map((p) => (p.key === key ? { ...p, name: clean } : p)));
+    write(read().map((p) => (p.id === id ? { ...p, name: clean } : p)));
 
     try {
       const raw = await boostPackagesApi.update(target.id, { name: clean });
       const updated = norm(raw);
       if (updated) {
-        write(read().map((p) => (p.key === key ? updated : p)));
+        write(read().map((p) => (p.id === id ? updated : p)));
       }
       return { ok: true, package: updated || { ...target, name: clean } };
     } catch (err) {
-      write(read().map((p) => (p.key === key ? target : p)));
+      write(read().map((p) => (p.id === id ? target : p)));
       return { ok: false, error: err };
     }
   });
 }
 
-export function toggleBoostPackageActiveAsync(key) {
+export function toggleBoostPackageActiveAsync(id) {
   return tracked(async () => {
-    const target = getBoostPackage(key);
+    const target = read().find((p) => p.id === id);
     if (!target) {
-      return { ok: false, error: new Error(`Package "${key}" not found`) };
+      return { ok: false, error: new Error(`Package "${id}" not found`) };
     }
     if (typeof target.id !== "number") {
       return {
         ok: false,
-        error: new Error(`Package "${key}" has no backend id — hydrate first`),
+        error: new Error(`Package "${id}" has no backend id — hydrate first`),
       };
     }
     try {
@@ -241,7 +241,7 @@ export function toggleBoostPackageActiveAsync(key) {
           sent: nextActive,
           raw,
         });
-        write(read().map((p) => (p.key === key ? updated : p)));
+        write(read().map((p) => (p.id === id ? updated : p)));
         return {
           ok: false,
           error: new Error(
@@ -250,7 +250,7 @@ export function toggleBoostPackageActiveAsync(key) {
         };
       }
 
-      write(read().map((p) => (p.key === key ? updated : p)));
+      write(read().map((p) => (p.id === id ? updated : p)));
       return { ok: true, package: updated };
     } catch (err) {
       return { ok: false, error: err };
@@ -258,20 +258,20 @@ export function toggleBoostPackageActiveAsync(key) {
   });
 }
 
-export function removeBoostPackageAsync(key) {
+export function removeBoostPackageAsync(id) {
   return tracked(async () => {
-    const target = getBoostPackage(key);
+    const target = read().find((p) => p.id === id);
     if (!target) {
-      return { ok: false, error: new Error(`Package "${key}" not found`) };
+      return { ok: false, error: new Error(`Package "${id}" not found`) };
     }
     if (typeof target.id !== "number") {
       return {
         ok: false,
-        error: new Error(`Package "${key}" has no backend id — hydrate first`),
+        error: new Error(`Package "${id}" has no backend id — hydrate first`),
       };
     }
     const previous = read();
-    write(previous.filter((p) => p.key !== key));
+    write(previous.filter((p) => p.id !== id));
     try {
       await boostPackagesApi.remove(target.id);
       return { ok: true };

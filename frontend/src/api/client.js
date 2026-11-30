@@ -401,7 +401,10 @@ async function request(path, {
   if (res.status === 401 && !isPublic && retry && getRefreshToken()) {
     try {
       await refreshAccessToken();
-      return request(path, { method, body, headers, retry: false, isFormData, timeoutMs });
+      return request(path, {
+        method, body, headers, retry: false, isFormData, timeoutMs, signal,
+        idempotencyKey: finalHeaders["Idempotency-Key"] || idempotencyKey,
+      });
     } catch (err) {
       onUnauthorized?.();
       throw err;
