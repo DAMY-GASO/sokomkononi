@@ -52,12 +52,6 @@ export function ToastProvider({ children }) {
 
   useEffect(() => () => Object.values(timersRef.current).forEach(clearTimeout), []);
 
-  // ── Global toast listener ──────────────────────────────
-  // Any module can fire:
-  //   window.dispatchEvent(new CustomEvent("sokomkononi:toast", {
-  //     detail: { type: "success" | "error" | "info" | "warning", message: "..." }
-  //   }));
-  // This is how savedStore, undoStore, etc. surface errors to the user.
   useEffect(() => {
     const handler = (e) => {
       const { type, message, title } = e?.detail || {};
@@ -72,24 +66,43 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="fixed z-[10000] flex flex-col gap-2 pointer-events-none px-4" style={{ top: 16, right: 16, left: "auto", maxWidth: 400, width: "calc(100vw - 32px)" }}>
+      <div
+        className="fixed z-[10000] flex flex-col gap-2 pointer-events-none px-4"
+        style={{ top: 16, right: 16, left: "auto", maxWidth: 400, width: "calc(100vw - 32px)" }}
+        aria-live="polite"
+        aria-atomic="true"
+      >
         {toasts.map((t) => {
           const s = STYLES[t.type] || STYLES.info;
           const Icon = s.icon;
           return (
-            <div key={t.id} role="status" aria-live={t.type === "error" ? "assertive" : "polite"} className="pointer-events-auto rounded-xl overflow-hidden border border-[color:rgb(var(--c-hairline))] shadow-lg bg-card animate-slide-in-right">
+            <div
+              key={t.id}
+              role={t.type === "error" ? "alert" : "status"}
+              className="pointer-events-auto rounded-xl overflow-hidden border border-[color:rgb(var(--c-hairline))] shadow-lg bg-card animate-slide-in-right"
+            >
               <div className="flex items-start gap-3 p-3.5" style={{ borderLeft: `3px solid ${s.bar}` }}>
                 <span className="shrink-0 grid place-items-center h-8 w-8 rounded-lg" style={{ background: s.bg, color: s.fg }}>
                   <Icon size={16} className={t.type === "loading" ? "animate-spin-slow" : ""} />
                 </span>
                 <div className="flex-1 min-w-0 pt-0.5">
                   {t.title && <p className="text-sm font-semibold text-primary truncate">{t.title}</p>}
-                  <p className="text-sm text-secondary leading-snug break-words">{t.message}</p>
+                  <p className="text-sm text-slate-700 leading-snug break-words">{t.message}</p>
                   {t.action && (
-                    <button onClick={() => { t.action.onClick?.(); dismiss(t.id); }} className="mt-1.5 text-xs font-semibold hover:underline" style={{ color: s.fg }}>{t.action.label}</button>
+                    <button
+                      onClick={() => { t.action.onClick?.(); dismiss(t.id); }}
+                      className="mt-1.5 text-xs font-semibold hover:underline"
+                      style={{ color: s.fg }}
+                    >
+                      {t.action.label}
+                    </button>
                   )}
                 </div>
-                <button onClick={() => dismiss(t.id)} className="shrink-0 -mr-1 -mt-1 grid h-7 w-7 place-items-center rounded-full text-muted hover:text-primary hover:bg-[color:rgb(var(--c-hairline))] transition-colors" aria-label="Close">
+                <button
+                  onClick={() => dismiss(t.id)}
+                  className="shrink-0 -mr-1 -mt-1 grid h-7 w-7 place-items-center rounded-full text-muted hover:text-primary hover:bg-[color:rgb(var(--c-hairline))] transition-colors"
+                  aria-label="Close"
+                >
                   <X size={14} />
                 </button>
               </div>

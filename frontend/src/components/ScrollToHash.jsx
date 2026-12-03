@@ -5,38 +5,38 @@ export default function ScrollToHash() {
   const { pathname, hash, key } = useLocation();
 
   useEffect(() => {
-    // FIX: Kama hakuna hash, rudi juu HARAKA (auto, si smooth).
-    // "smooth" ilisababisha "jump" isiyo ya lazima kwenye navigation ya kwanza
-    // na iligongana na ScrollToTop ya awali kwenye App.jsx.
+    // Kama hakuna hash, rudi juu HARAKA (auto, si smooth).
     if (!hash) {
       window.scrollTo({ top: 0, behavior: "auto" });
       return;
     }
 
-    // Kama kuna hash, tafuta element na scroll
     const id = hash.replace("#", "");
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
     let attempts = 0;
-    const maxAttempts = 20; // jaribu kwa hadi ~2s (20 x 100ms)
-    let timeoutId;
+    const maxAttempts = 20;
+    let rafId;
 
     const scrollToElement = () => {
       const element = document.getElementById(id);
       if (element) {
-        element.scrollIntoView({ behavior: "smooth", block: "start" });
+        element.scrollIntoView({
+          behavior: reduceMotion ? "auto" : "smooth",
+          block: "start",
+        });
         return;
       }
-      // Element bado haipo (page/picha bado zinapakia) - jaribu tena
       attempts += 1;
       if (attempts < maxAttempts) {
-        timeoutId = setTimeout(scrollToElement, 100);
+        rafId = requestAnimationFrame(scrollToElement);
       }
     };
 
-    // Subiri kidogo ili page ijifunue kabla ya jaribio la kwanza
-    timeoutId = setTimeout(scrollToElement, 100);
+    // Subiri frame moja ili page ijifunue
+    rafId = requestAnimationFrame(scrollToElement);
 
-    return () => clearTimeout(timeoutId);
+    return () => cancelAnimationFrame(rafId);
   }, [pathname, hash, key]);
 
   return null;
