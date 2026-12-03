@@ -1,6 +1,11 @@
 // ============================================================
 // DealMessageList.jsx
-// FIX: `mine` inahesabiwa kwa kutumia sender_id pia, si `sender === "me"` pekee
+// FIX: `mine` inahesabiwa kwa njia tatu:
+//   1. m.sender === "me"
+//   2. m.senderId === currentUserId
+//   3. m.sender === deal.side (mf. "buyer" kama mimi ni buyer)
+// Hii inahakikisha ujumbe wako mwenyewe unaonekana upande wa kulia
+// hata kama normalizeMessage haikuweka "me" (mf. user haijapakiwa).
 // ============================================================
 import React from "react";
 import { COLORS } from "../shared";
@@ -17,9 +22,10 @@ export default function DealMessageList({
   lang,
   onRetryMessage,
   typing,
-  user, // MPYA: kwa kuhesabu `mine` kwa sender_id
+  user,
 }) {
   const currentUserId = user?.id ?? null;
+  const dealSide = deal?.side ?? null; // "buyer" | "seller" | null
 
   return (
     <>
@@ -34,14 +40,15 @@ export default function DealMessageList({
           const showDaySeparator =
             !!m.at && (!prevMsg || !isSameDay(prevMsg.at, m.at));
 
-          // FIX: hesabu `mine` kwa sender === "me" AU sender_id === currentUserId
+          // FIX: hesabu `mine` kwa njia tatu
           const senderId =
             m.sender_id ?? m.senderId ?? m.user_id ?? m.userId ?? null;
           const mine =
             m.sender === "me" ||
             (currentUserId != null &&
               senderId != null &&
-              String(senderId) === String(currentUserId));
+              String(senderId) === String(currentUserId)) ||
+            (dealSide != null && m.sender === dealSide);
 
           const isAdminMessage =
             m.sender === "admin" || m.kind === "ADMIN";
