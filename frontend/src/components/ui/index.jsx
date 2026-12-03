@@ -13,7 +13,7 @@ const BTN_VARIANTS = {
 const BTN_SIZES = { sm: "btn-sm", md: "", lg: "btn-lg" };
 
 export function Button({ as, to, href, variant = "primary", size = "md", leftIcon, rightIcon, loading = false, className = "", children, ...props }) {
-  const cls = cx(BTN_VARIANTS[variant] || BTN_VARIANTS.primary, BTN_SIZES[size], className);
+  const cls = cx(BTN_VARIANTS[variant] || BTN_VARIANTS.primary, BTN_SIZES[size], loading && "min-w-[5rem]", className);
   const inner = (
     <>
       {loading ? <Spinner size="sm" /> : leftIcon ? <span className="shrink-0 -ml-0.5">{leftIcon}</span> : null}
@@ -48,11 +48,11 @@ export function Input({ label, hint, error, leftIcon, rightIcon, className = "",
     <label htmlFor={inputId} className="block">
       {label && <span className="block mb-1.5 text-sm font-medium text-primary">{label}</span>}
       <span className="relative block">
-        {leftIcon && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">{leftIcon}</span>}
+        {leftIcon && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-600">{leftIcon}</span>}
         <input id={inputId} className={cx("input", leftIcon && "pl-10", rightIcon && "pr-10", className)} {...props} />
-        {rightIcon && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted">{rightIcon}</span>}
+        {rightIcon && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600">{rightIcon}</span>}
       </span>
-      {error ? <span className="mt-1.5 block text-xs text-rust">{error}</span> : hint ? <span className="mt-1.5 block text-xs text-secondary">{hint}</span> : null}
+      {error ? <span className="mt-1.5 block text-xs text-rust">{error}</span> : hint ? <span className="mt-1.5 block text-xs text-slate-600">{hint}</span> : null}
     </label>
   );
 }
@@ -63,7 +63,7 @@ export function Textarea({ label, hint, error, className = "", id, ...props }) {
     <label htmlFor={inputId} className="block">
       {label && <span className="block mb-1.5 text-sm font-medium text-primary">{label}</span>}
       <textarea id={inputId} className={cx("textarea", className)} {...props} />
-      {error ? <span className="mt-1.5 block text-xs text-rust">{error}</span> : hint ? <span className="mt-1.5 block text-xs text-secondary">{hint}</span> : null}
+      {error ? <span className="mt-1.5 block text-xs text-rust">{error}</span> : hint ? <span className="mt-1.5 block text-xs text-slate-600">{hint}</span> : null}
     </label>
   );
 }
@@ -86,13 +86,13 @@ export function Badge({ variant = "default", className = "", children, icon }) {
 
 export function Eyebrow({ children, className = "" }) { return <span className={cx("eyebrow", className)}>{children}</span>; }
 
-export function SectionHeader({ eyebrow, title, subtitle, action, align = "left", className = "" }) {
+export function SectionHeader({ eyebrow, title, subtitle, action, align = "left", className = "", as: Heading = "h2" }) {
   const center = align === "center";
   return (
     <div className={cx("flex flex-col gap-3 mb-8 sm:mb-10", center ? "items-center text-center" : "sm:flex-row sm:items-end sm:justify-between", className)}>
       <div className={cx("max-w-2xl", center && "mx-auto")}>
         {eyebrow && <Eyebrow className="mb-3">{eyebrow}</Eyebrow>}
-        {title && <h2 className="text-headline text-primary">{title}</h2>}
+        {title && <Heading className="text-headline text-primary">{title}</Heading>}
         {subtitle && <p className="mt-3 text-secondary text-body-sm sm:text-body max-w-xl">{subtitle}</p>}
       </div>
       {action && !center && <div className="shrink-0">{action}</div>}
@@ -106,11 +106,11 @@ export function Section({ className = "", size = "md", id, children }) {
 
 export function Divider({ className = "" }) { return <hr className={cx("divider", className)} />; }
 
-export function EmptyState({ icon, title, description, action, className = "" }) {
+export function EmptyState({ icon, title, description, action, className = "", as: Heading = "h3" }) {
   return (
     <div className={cx("card p-10 text-center", className)}>
       {icon && <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-sand text-secondary">{icon}</div>}
-      <h3 className="text-section mb-1.5">{title}</h3>
+      <Heading className="text-section mb-1.5">{title}</Heading>
       {description && <p className="text-secondary text-body-sm mx-auto max-w-md">{description}</p>}
       {action && <div className="mt-6 flex justify-center">{action}</div>}
     </div>
