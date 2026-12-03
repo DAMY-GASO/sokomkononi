@@ -10,6 +10,9 @@
 //  MPYA: broadcast payload inatumiwa moja kwa moja kwa message/offer;
 //     `deal_update` pekee inaita `fetchDealDetailAsync`.
 //  MPYA: unread count kwa kila chumba + browser notification.
+//  FIX: mergeServerDeal sasa inapokea user?.id ili kutafsiri sender
+//     (ujumbe wako mwenyewe usionekane upande wa pili).
+//  FIX: handleIncomingWs inatumia normalizeSender.
 // ============================================================
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { COLORS } from "./shared";
@@ -23,7 +26,10 @@ import {
   updateDeal as updateDealInStore,
   useDeals,
 } from "../../../config/dealsStore.js";
-import { mergeServerDeal } from "./dealrooms/messageHelpers.js";
+import {
+  mergeServerDeal,
+  normalizeSender,
+} from "./dealrooms/messageHelpers.js";
 import { useAuth } from "../../../config/authStore.js";
 import { useDealHelpers } from "./dealrooms/useDealHelpers.js";
 import { useDealWebSocket } from "./dealrooms/useDealWebSocket.js";
@@ -120,7 +126,7 @@ export default function DealRooms({
       .then((res) => {
         if (res?.ok && res.deal) {
           updateDealInStore(selectedDeal.id, (prev) =>
-            mergeServerDeal(prev, res.deal),
+            mergeServerDeal(prev, res.deal, user?.id),
           );
         } else if (res?.error) {
           const status = res.error?.status;
@@ -154,7 +160,9 @@ export default function DealRooms({
     fetchDealDetailAsync(selectedDeal.dealRoomId || id)
       .then((res) => {
         if (res?.ok && res.deal) {
-          updateDealInStore(id, (prev) => mergeServerDeal(prev, res.deal));
+          updateDealInStore(id, (prev) =>
+            mergeServerDeal(prev, res.deal, user?.id),
+          );
         }
       })
       .catch(() => {});
@@ -187,47 +195,53 @@ export default function DealRooms({
         data.type === "offer_update"
       ) {
         const p = data.payload;
-        if (!p || p.sender_id === user?.id) {
-          return;
-        }
+        if (!p) return;
+
+        // FIX: tafsiri sender kwa normalizeSender ili ujumbe wako mwenyewe
+        // (kutoka device nyingine) usionekane upande wa pili
+        const normalized = normalizeSender(
+          {
+            id: p.id,
+            text: p.text || "",
+            imageUrl: p.attachment_url || null,
+            offerAmount: p.offer_amount ? parseFloat(p.offer_amount) : null,
+            kind: p.kind || "USER",
+            at: p.created_at,
+            sendStatus: "sent",
+            system_code: p.system_code,
+            system_data: p.system_data,
+            sender_id: p.sender_id,
+          },
+          user?.id,
+        );
 
         updateDealInStore(dealId, (prev) => {
           const list = prev.messages || [];
-          if (list.some((m) => String(m.id) === String(p.id))) {
+          // Kama ujumbe huu tayari upo (labda umetumwa na wewe mwenyewe
+          // kwenye device hii), usiongeze mara mbili
+          if (list.some((m) => String(m.id) === String(normalized.id))) {
             return prev;
           }
           return {
             ...prev,
-            messages: [
-              ...list,
-              {
-                id: p.id,
-                sender: "them",
-                text: p.text || "",
-                imageUrl: p.attachment_url || null,
-                offerAmount: p.offer_amount
-                  ? parseFloat(p.offer_amount)
-                  : null,
-                kind: p.kind || "USER",
-                at: p.created_at,
-                sendStatus: "sent",
-                system_code: p.system_code,
-                system_data: p.system_data,
-              },
-            ],
+            messages: [...list, normalized],
           };
         });
 
-        // ongeza unread kama si chumba active
-        if (String(roomId) !== String(wsRoomId)) {
+        // ongeza unread kama si chumba active NA si ujumbe wako mwenyewe
+        if (
+          normalized.sender !== "me" &&
+          String(roomId) !== String(wsRoomId)
+        ) {
           setUnreadByRoom((prev) => ({
             ...prev,
             [roomId]: (prev[roomId] || 0) + 1,
           }));
         }
 
-        // browser notification kama ruhusa imetolewa
+        // browser notification kama ruhusa imetolewa na si ujumbe wako
         if (
+          normalized.sender !== "me" &&
           notificationPermissionRef.current === "granted" &&
           String(roomId) !== String(wsRoomId)
         ) {
@@ -250,7 +264,7 @@ export default function DealRooms({
           .then((res) => {
             if (res?.ok && res.deal && sendingRef.current === 0) {
               updateDealInStore(dealId, (prev) =>
-                mergeServerDeal(prev, res.deal),
+                mergeServerDeal(prev, res.deal, user?.id),
               );
             }
           })
@@ -274,8 +288,15 @@ export default function DealRooms({
     const list = selectedDeal?.messages || [];
     for (let i = list.length - 1; i >= 0; i--) {
       const m = list[i];
+      const senderId =
+        m.sender_id ?? m.senderId ?? m.user_id ?? m.userId ?? null;
+      const isMine =
+        m.sender === "me" ||
+        (user?.id != null &&
+          senderId != null &&
+          String(senderId) === String(user.id));
       if (
-        m.sender !== "me" &&
+        !isMine &&
         m.sender !== "admin" &&
         m.sender !== "system" &&
         m.kind !== "ADMIN" &&
@@ -331,6 +352,7 @@ export default function DealRooms({
     lang,
     sendingRef,
     updateDeal,
+    user, // MPYA
   });
 
   const { handleSendOffer, handleRespond, handleReopen } = useOfferActions({

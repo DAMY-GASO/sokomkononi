@@ -8,7 +8,8 @@
 //     DealRooms iweze ku-reset state.
 //  MPYA: props `typing` + `onTyping` — typing indicator na
 //     typing ping kwa WebSocket.
-//  Kila kitu kingine kimebaki kama kilivyo.
+//  FIX: pitisha `user={user}` kwa DealMessageList ili `mine`
+//     ihesabiwe kwa sender_id pia.
 // ============================================================
 import React, { useEffect, useRef, useState } from "react";
 import { COLORS, formatTZS, getCategory } from "../shared";
@@ -440,6 +441,7 @@ export default function DealDetail({
         lang={lang}
         onRetryMessage={onRetryMessage}
         typing={typing}
+        user={user} // MPYA: kwa kuhesabu `mine` kwa sender_id
       />
       <DealActionPanels
         canRespond={canRespond}

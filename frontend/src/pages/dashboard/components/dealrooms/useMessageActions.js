@@ -1,3 +1,7 @@
+// ============================================================
+// useMessageActions.js
+// FIX: pokea `user` na ongeza `sender_id` kwenye optimisticMsg
+// ============================================================
 import { dealsApi } from "../../../../api/deals.js";
 import {
   fetchDealDetailAsync,
@@ -5,7 +9,7 @@ import {
 } from "../../../../config/dealsStore.js";
 import { mergeServerDeal } from "./messageHelpers.js";
 
-export function useMessageActions({ deals, lang, sendingRef, updateDeal }) {
+export function useMessageActions({ deals, lang, sendingRef, updateDeal, user }) {
   const handleSendMessage = async (id, text, file = null) => {
     const deal = deals.find((d) => String(d.id) === String(id));
     if (!deal) return;
@@ -23,6 +27,7 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal }) {
     const optimisticMsg = {
       id: tempId,
       sender: "me",
+      sender_id: user?.id ?? null, // MPYA
       text,
       imageUrl: file ? URL.createObjectURL(file) : null,
       attachmentFile: file || null,
@@ -66,6 +71,8 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal }) {
                 ? {
                     ...m,
                     id: serverId ?? m.id,
+                    sender: "me",
+                    sender_id: user?.id ?? m.sender_id ?? null, // MPYA
                     at: serverAt || m.at,
                     imageUrl: res?.attachment_url || m.imageUrl || null,
                     attachmentFile: null,
@@ -90,6 +97,8 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal }) {
             {
               ...optimisticMsg,
               id: serverId ?? tempId,
+              sender: "me",
+              sender_id: user?.id ?? null, // MPYA
               at: serverAt || optimisticMsg.at,
               sendStatus: "sent",
             },
@@ -109,7 +118,9 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal }) {
         fetchDealDetailAsync(deal.dealRoomId || deal.id)
           .then((r) => {
             if (r?.ok && r.deal)
-              updateDealInStore(id, (prev) => mergeServerDeal(prev, r.deal));
+              updateDealInStore(id, (prev) =>
+                mergeServerDeal(prev, r.deal, user?.id),
+              );
           })
           .catch(() => {});
         alert(

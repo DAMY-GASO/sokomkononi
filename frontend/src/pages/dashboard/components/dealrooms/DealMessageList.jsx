@@ -1,3 +1,7 @@
+// ============================================================
+// DealMessageList.jsx
+// FIX: `mine` inahesabiwa kwa kutumia sender_id pia, si `sender === "me"` pekee
+// ============================================================
 import React from "react";
 import { COLORS } from "../shared";
 import MessageMeta from "./MessageMeta.jsx";
@@ -13,7 +17,10 @@ export default function DealMessageList({
   lang,
   onRetryMessage,
   typing,
+  user, // MPYA: kwa kuhesabu `mine` kwa sender_id
 }) {
+  const currentUserId = user?.id ?? null;
+
   return (
     <>
       {/* Messages */}
@@ -26,7 +33,16 @@ export default function DealMessageList({
           const prevMsg = idx > 0 ? deal.messages[idx - 1] : null;
           const showDaySeparator =
             !!m.at && (!prevMsg || !isSameDay(prevMsg.at, m.at));
-          const mine = m.sender === "me";
+
+          // FIX: hesabu `mine` kwa sender === "me" AU sender_id === currentUserId
+          const senderId =
+            m.sender_id ?? m.senderId ?? m.user_id ?? m.userId ?? null;
+          const mine =
+            m.sender === "me" ||
+            (currentUserId != null &&
+              senderId != null &&
+              String(senderId) === String(currentUserId));
+
           const isAdminMessage =
             m.sender === "admin" || m.kind === "ADMIN";
           const isSystemMessage =

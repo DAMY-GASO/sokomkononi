@@ -1,3 +1,8 @@
+// ============================================================
+// messageHelpers.js
+// FIX: tafsiri `sender` ya server kuwa "me" / "them" / "admin" / "system"
+// ili ujumbe wako mwenyewe usionekane upande wa pili.
+// ============================================================
 import { formatTZS } from "../shared";
 
 // ============================================================
@@ -132,16 +137,58 @@ export function formatDayLabel(at, lang) {
   });
 }
 
-// Inaunganisha data ya seva na ujumbe wa ndani ambao bado haujafika
-// (unatumwa / umeshindwa) ili polling isiufute.
-export function mergeServerDeal(prev, serverDeal) {
+// ============================================================
+// MPYA: tafsiri sender ya server kuwa "me" / "them" / "admin" / "system"
+// ============================================================
+export function normalizeSender(msg, currentUserId) {
+  if (!msg) return msg;
+
+  // System / Admin — vipengele maalum
+  if (msg.kind === "SYSTEM" || msg.sender === "system") {
+    return { ...msg, sender: "system" };
+  }
+  if (msg.kind === "ADMIN" || msg.sender === "admin") {
+    return { ...msg, sender: "admin" };
+  }
+
+  // Tayari imetafsiriwa
+  if (msg.sender === "me" || msg.sender === "them") return msg;
+
+  // Server inaweza kutumia sender_id au senderId au user_id
+  const senderId =
+    msg.sender_id ?? msg.senderId ?? msg.user_id ?? msg.userId ?? null;
+
+  if (currentUserId != null && senderId != null) {
+    return {
+      ...msg,
+      sender: String(senderId) === String(currentUserId) ? "me" : "them",
+    };
+  }
+
+  // Fallback: kama server inatumia "buyer"/"seller", tunaacha kama ilivyo
+  // (DealMessageList itaangalia sender_id pia)
+  return msg;
+}
+
+// ============================================================
+// FIX: mergeServerDeal sasa inatafsiri sender kwa currentUserId
+// ============================================================
+export function mergeServerDeal(prev, serverDeal, currentUserId = null) {
   if (!serverDeal) return prev;
-  if (!Array.isArray(serverDeal.messages)) return { ...prev, ...serverDeal };
-  const serverMsgs = serverDeal.messages;
+
+  if (!Array.isArray(serverDeal.messages)) {
+    return { ...prev, ...serverDeal };
+  }
+
+  const serverMsgs = serverDeal.messages.map((m) =>
+    normalizeSender(m, currentUserId)
+  );
+
   const pendingLocal = (prev?.messages || []).filter(
     (m) =>
       (m.sendStatus === "failed" || m.sendStatus === "sending") &&
       !serverMsgs.some((s) => String(s.id) === String(m.id))
   );
+
   return { ...prev, ...serverDeal, messages: [...serverMsgs, ...pendingLocal] };
 }
