@@ -1,31 +1,73 @@
 // ============================================================
 // EditableNumber.jsx — Inline-edit numeric value (revert on failure)
+// Comma formatting kila baada ya tarakimu 3, cursor inabaki mahali.
 // ============================================================
 import React, { useState, useEffect, useRef } from "react";
 import { Check, X, Pencil, Loader2, AlertTriangle } from "lucide-react";
 import { COLORS } from "../../shared/constants.js";
 
+function formatWithCommas(value) {
+  if (value === "" || value === null || value === undefined) return "";
+  const digits = String(value).replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  return Number(digits).toLocaleString("en-US");
+}
+
+// Inaandika formatted value na kurekebisha cursor position.
+function applyFormattedInput(e, setDraft) {
+  const input = e.target;
+  const cursorPos = input.selectionStart ?? 0;
+  const oldValue = input.value;
+  const raw = oldValue.replace(/[^0-9]/g, "");
+
+  const digitsBeforeCursor = oldValue
+    .slice(0, cursorPos)
+    .replace(/[^0-9]/g, "").length;
+
+  const formatted = raw ? Number(raw).toLocaleString("en-US") : "";
+  setDraft(formatted);
+
+  requestAnimationFrame(() => {
+    if (!input) return;
+    let newPos = 0;
+    let seen = 0;
+    for (let i = 0; i < formatted.length; i++) {
+      if (/\d/.test(formatted[i])) {
+        if (seen === digitsBeforeCursor) break;
+        seen++;
+      }
+      newPos = i + 1;
+    }
+    if (digitsBeforeCursor >= raw.length) newPos = formatted.length;
+    try {
+      input.setSelectionRange(newPos, newPos);
+    } catch (_) {
+      /* input might be unmounted */
+    }
+  });
+}
+
 export default function EditableNumber({ value, onSave, min = 1, max = 8760, suffix = "", disabled = false }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(String(value ?? ""));
+  const [draft, setDraft] = useState(formatWithCommas(value));
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState("");
   const inputRef = useRef(null);
 
-  useEffect(() => { setDraft(String(value ?? "")); }, [value]);
+  useEffect(() => { setDraft(formatWithCommas(value)); }, [value]);
   useEffect(() => {
     if (editing && inputRef.current) { inputRef.current.focus(); inputRef.current.select(); }
   }, [editing]);
 
   const startEdit = () => {
     if (disabled) return;
-    setDraft(String(value ?? ""));
+    setDraft(formatWithCommas(value));
     setLocalError("");
     setEditing(true);
   };
   const cancel = () => {
     setEditing(false);
-    setDraft(String(value ?? ""));
+    setDraft(formatWithCommas(value));
     setLocalError("");
   };
 
@@ -38,13 +80,13 @@ export default function EditableNumber({ value, onSave, min = 1, max = 8760, suf
     try {
       const res = await onSave(num);
       if (res && typeof res === "object" && res.ok === false) {
-        setDraft(String(value ?? ""));
+        setDraft(formatWithCommas(value));
         setLocalError(res.error?.data?.detail || res.error?.message || "Save failed");
         return;
       }
       setEditing(false);
     } catch (err) {
-      setDraft(String(value ?? ""));
+      setDraft(formatWithCommas(value));
       setLocalError(err?.message || "Save failed");
     } finally {
       setSaving(false);
@@ -64,7 +106,7 @@ export default function EditableNumber({ value, onSave, min = 1, max = 8760, suf
         disabled={disabled}
         className="group flex items-center gap-1.5 text-sm font-semibold text-primary hover:text-gold-ink transition-colors disabled:opacity-50"
       >
-        <span>{value ?? 0}{suffix ? ` ${suffix}` : ""}</span>
+        <span>{Number(value ?? 0).toLocaleString()}{suffix ? ` ${suffix}` : ""}</span>
         <Pencil size={12} className="opacity-0 group-hover:opacity-100 transition-opacity" />
       </button>
     );
@@ -78,11 +120,14 @@ export default function EditableNumber({ value, onSave, min = 1, max = 8760, suf
           type="text"
           inputMode="numeric"
           value={draft}
-          onChange={(e) => { setDraft(e.target.value.replace(/[^0-9]/g, "")); if (localError) setLocalError(""); }}
+          onChange={(e) => {
+            applyFormattedInput(e, setDraft);
+            if (localError) setLocalError("");
+          }}
           onKeyDown={handleKeyDown}
           onBlur={commit}
           disabled={saving}
-          className="w-16 rounded-md border px-2 py-1 text-sm text-center outline-none focus:border-gold"
+          className="w-20 rounded-md border px-2 py-1 text-sm text-center outline-none focus:border-gold"
           style={{ borderColor: localError ? COLORS.rust : COLORS.sandLine }}
         />
         {suffix && <span className="text-xs text-muted">{suffix}</span>}

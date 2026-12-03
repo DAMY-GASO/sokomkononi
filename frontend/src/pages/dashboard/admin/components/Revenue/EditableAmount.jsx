@@ -1,6 +1,7 @@
 // ============================================================
 // EditableAmount.jsx
 // Inline-edit monetary value — reverts on failure, shows inline error.
+// Comma formatting kila baada ya tarakimu 3, cursor inabaki mahali.
 // ============================================================
 import React, { useState } from "react";
 import { Save, Pencil, X, Loader2, AlertTriangle } from "lucide-react";
@@ -15,6 +16,41 @@ function formatWithCommas(value) {
 function parseNumber(value) {
   const digits = String(value).replace(/[^0-9]/g, "");
   return digits ? parseInt(digits, 10) : 0;
+}
+
+// Inaandika formatted value na kurekebisha cursor position.
+function applyFormattedInput(e, setDraft) {
+  const input = e.target;
+  const cursorPos = input.selectionStart ?? 0;
+  const oldValue = input.value;
+  const raw = oldValue.replace(/[^0-9]/g, "");
+
+  // Tarakimu ngapi zilizopo upande wa kushoto wa cursor
+  const digitsBeforeCursor = oldValue
+    .slice(0, cursorPos)
+    .replace(/[^0-9]/g, "").length;
+
+  const formatted = raw ? Number(raw).toLocaleString("en-US") : "";
+  setDraft(formatted);
+
+  requestAnimationFrame(() => {
+    if (!input) return;
+    let newPos = 0;
+    let seen = 0;
+    for (let i = 0; i < formatted.length; i++) {
+      if (/\d/.test(formatted[i])) {
+        if (seen === digitsBeforeCursor) break;
+        seen++;
+      }
+      newPos = i + 1;
+    }
+    if (digitsBeforeCursor >= raw.length) newPos = formatted.length;
+    try {
+      input.setSelectionRange(newPos, newPos);
+    } catch (_) {
+      /* input might be unmounted */
+    }
+  });
 }
 
 export default function EditableAmount({ value, onSave, prefix = "TZS ", error = null }) {
@@ -34,8 +70,7 @@ export default function EditableAmount({ value, onSave, prefix = "TZS ", error =
   };
 
   const handleChange = (e) => {
-    const raw = e.target.value.replace(/[^0-9]/g, "");
-    setDraft(raw ? Number(raw).toLocaleString("en-US") : "");
+    applyFormattedInput(e, setDraft);
     if (localError) setLocalError("");
   };
 
