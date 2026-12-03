@@ -7,6 +7,7 @@
 // MPYA: Ushawishi + mahitaji ya documents wazi kwa kila aina
 // MPYA: Kigezo cha Aina ya Utambulisho (NIDA/Pasipoti/Kadi ya Mpiga Kura)
 // MPYA: Business Licence + Kadi ya Mpiga Kura kwenye documents
+// FIX: Required documents zinaonyesha upande husika (buyer/seller) pekee
 // ============================================================
 import React, { useState, useEffect } from "react";
 import {
@@ -170,6 +171,7 @@ function WhyGetVerifiedCard({ lang, type }) {
 
 // ============================================================
 // SUB-COMPONENT: Kadi ya Mahitaji (What You Need)
+// - Inaonyesha documents za aina MOJA tu (kulingana na `type`)
 // ============================================================
 function RequirementsCard({ lang, type, compact = false }) {
   const t = (sw, en) => (lang === "sw" ? sw : en);
@@ -210,7 +212,7 @@ function RequirementsCard({ lang, type, compact = false }) {
     );
   }
 
-  // Full — kwa kila aina (Seller + Buyer zote)
+  // Full — inaonyesha aina MOJA tu kulingana na `type`
   return (
     <div
       style={{ background: "rgb(var(--c-card))", borderColor: COLORS.sandLine }}
@@ -223,42 +225,32 @@ function RequirementsCard({ lang, type, compact = false }) {
         </h3>
       </div>
 
-      <div className="space-y-3">
-        {["seller", "buyer"].map((key) => {
-          const r = REQUIREMENTS_BY_TYPE[key];
-          const rIcon = r.icon;
-          const docs = lang === "sw" ? r.documentsSw : r.documentsEn;
-          return (
-            <div
-              key={key}
-              className="rounded-lg p-3 border"
-              style={{
-                background: `${r.color}08`,
-                borderColor: `${r.color}25`,
-              }}
+      <div
+        className="rounded-lg p-3 border"
+        style={{
+          background: `${req.color}08`,
+          borderColor: `${req.color}25`,
+        }}
+      >
+        <div className="flex items-center gap-1.5 mb-1.5">
+          <Icon size={14} color={req.color} />
+          <p className="text-xs font-bold" style={{ color: req.color }}>
+            {lang === "sw" ? req.titleSw : req.titleEn}
+          </p>
+        </div>
+        <ul className="space-y-0.5 ml-1">
+          {documents.map((d, i) => (
+            <li
+              key={i}
+              className="text-xs text-secondary flex items-start gap-1.5"
             >
-              <div className="flex items-center gap-1.5 mb-1.5">
-                <rIcon size={14} color={r.color} />
-                <p className="text-xs font-bold" style={{ color: r.color }}>
-                  {lang === "sw" ? r.titleSw : r.titleEn}
-                </p>
-              </div>
-              <ul className="space-y-0.5 ml-1">
-                {docs.map((d, i) => (
-                  <li
-                    key={i}
-                    className="text-xs text-secondary flex items-start gap-1.5"
-                  >
-                    <span style={{ color: r.color }} className="font-bold shrink-0">
-                      {i + 1}.
-                    </span>
-                    <span>{d}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })}
+              <span style={{ color: req.color }} className="font-bold shrink-0">
+                {i + 1}.
+              </span>
+              <span>{d}</span>
+            </li>
+          ))}
+        </ul>
       </div>
 
       <p className="text-xs text-muted mt-3 leading-relaxed">
@@ -350,11 +342,11 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
           </p>
         </div>
 
-        {/* Kadi ya Ushawishi */}
-        <WhyGetVerifiedCard lang={lang} type={form.type} />
+        {/* Kadi ya Ushawishi — inategemea upande (side) */}
+        <WhyGetVerifiedCard lang={lang} type={side} />
 
-        {/* Kadi ya Mahitaji (Seller + Buyer zote) */}
-        <RequirementsCard lang={lang} />
+        {/* Kadi ya Mahitaji — inategemea upande (side) */}
+        <RequirementsCard lang={lang} type={side} />
 
         {/* Error */}
         {error && (
@@ -451,7 +443,7 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
               </p>
             </label>
 
-            {/* Mahitaji maalum kwa aina iliyochaguliwa */}
+            {/* Mahitaji maalum kwa aina iliyochaguliwa kwenye form */}
             <RequirementsCard lang={lang} type={form.type} compact />
 
             {/* Subject */}
