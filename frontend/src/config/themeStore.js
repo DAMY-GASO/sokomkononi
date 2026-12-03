@@ -2,8 +2,12 @@
 // themeStore.js — light / dark mode
 // Persists to localStorage, syncs across tabs, prefers OS
 // setting on first visit.
+//
+// Marekebisho: applyTheme sasa inaitwa kwenye useLayoutEffect
+// ili kuzuia "flash" ya theme isiyo sahihi (CLS) wakati wa
+// kupakia ukurasa.
 // ============================================================
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 const KEY = "sokomkononi_theme_v1";
 const EV = "sokomkononi:theme-updated";
@@ -52,7 +56,12 @@ export function clearThemePreference() {
 export function useTheme() {
   const [theme, setLocal] = useState(() => getTheme());
 
-  useEffect(() => {
+  // Tumia useLayoutEffect kwenye browser (inaendesha kabla ya paint),
+  // na useEffect kwenye SSR (ambapo useLayoutEffect haifanyi kazi).
+  const useIsomorphicLayoutEffect =
+    typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useIsomorphicLayoutEffect(() => {
     applyTheme(theme);
     const sync = () => setLocal(getTheme());
     window.addEventListener("storage", sync);
