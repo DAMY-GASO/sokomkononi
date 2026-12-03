@@ -66,7 +66,6 @@ export default function ListingCardShop({
   isSaved = false,
   onToggleSave,
   className = "",
-  // Zima badge ya boost ya ndani ya kadi (section yenyewe inaonyesha badge yake)
   hidePromoBadge = false,
 }) {
   if (!listing) return null;
@@ -110,14 +109,15 @@ export default function ListingCardShop({
       className={`group relative flex flex-col rounded-2xl bg-card border border-hairline overflow-hidden transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_20px_40px_-24px_rgba(1,25,87,0.35)] ${className}`}
     >
       {/* Image — horizontal scroll ya picha zote */}
-      <div className="relative overflow-hidden aspect-square">
+      <div className="relative overflow-hidden aspect-square" style={{ aspectRatio: "1 / 1" }}>
         {photos.length === 0 ? (
-          // Hakuna picha — fallback
           <ListingImage
             src={fallbackImg}
             variant="card"
             alt={listing.title}
             ratio="aspect-square"
+            width={400}
+            height={400}
             fallback={Icon ? <Icon size={44} strokeWidth={1.5} /> : null}
           />
         ) : hasMany ? (
@@ -132,6 +132,8 @@ export default function ListingCardShop({
                   variant="card"
                   alt={`${listing.title} — ${idx + 1}`}
                   ratio="aspect-square"
+                  width={400}
+                  height={400}
                   fallback={
                     idx === 0 && Icon ? (
                       <Icon size={44} strokeWidth={1.5} />
@@ -150,6 +152,8 @@ export default function ListingCardShop({
             variant="card"
             alt={listing.title}
             ratio="aspect-square"
+            width={400}
+            height={400}
             fallback={Icon ? <Icon size={44} strokeWidth={1.5} /> : null}
           />
         )}

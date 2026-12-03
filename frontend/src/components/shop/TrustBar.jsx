@@ -3,12 +3,6 @@ import { ShieldCheck, BadgeCheck, Headphones, Lock } from "lucide-react";
 import { useLanguage } from "../../context/LanguageContext.jsx";
 import { COLORS } from "../../pages/dashboard/components/shared.js";
 
-/**
- * TrustBar — 4 trust cards below the hero.
- *   • Cards with gradient icon tiles, hover-lift, theme-aware
- *   • No third-party brand names (FimiPay removed per spec)
- *   • 4-across on desktop, 2-across on tablet, 1-across on phone
- */
 export default function TrustBar() {
   const { lang } = useLanguage();
   const t = (sw, en) => (lang === "sw" ? sw : en);
@@ -53,13 +47,11 @@ export default function TrustBar() {
               key={title}
               className="group relative overflow-hidden rounded-2xl border border-[color:rgb(var(--c-hairline))] bg-card p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
             >
-              {/* Accent gradient strip on top */}
               <span
                 aria-hidden="true"
                 className="absolute inset-x-0 top-0 h-1"
                 style={{ background: `linear-gradient(90deg, ${color}00, ${color}, ${color}00)` }}
               />
-              {/* Ambient glow on hover */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-40"
@@ -67,7 +59,6 @@ export default function TrustBar() {
               />
 
               <div className="relative flex flex-col gap-3">
-                {/* Icon tile */}
                 <span
                   className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-transform duration-300 group-hover:scale-110"
                   style={{
@@ -79,7 +70,6 @@ export default function TrustBar() {
                   <Icon size={20} strokeWidth={1.9} />
                 </span>
 
-                {/* Hint badge */}
                 <span
                   className="absolute right-0 top-0 text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
                   style={{ background: `${color}15`, color }}
@@ -88,9 +78,9 @@ export default function TrustBar() {
                 </span>
 
                 <div className="min-w-0">
-                  <h3 className="text-base font-semibold leading-tight text-primary">
+                  <h2 className="text-base font-semibold leading-tight text-primary">
                     {title}
-                  </h3>
+                  </h2>
                   <p className="mt-1 text-sm leading-snug text-secondary">
                     {desc}
                   </p>

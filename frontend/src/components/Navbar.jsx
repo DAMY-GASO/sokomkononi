@@ -47,7 +47,7 @@ function NotificationBell() {
     <Link
       to={target}
       aria-label="Notifications"
-      className="relative grid h-10 w-10 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white"
+      className="relative grid h-10 w-10 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/[0.08] hover:text-white"
     >
       <Bell size={19} />
       {unreadCount > 0 && (
@@ -78,7 +78,6 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
   const { lang, setLang } = useLanguage();
   const { registerTap: registerLogoTap } = useAttribution();
   const dashboardSide = useDashboardSide();
-  // Rudi kwenye dashboard upande aliokuwemo mtumiaji (mnunuzi / muuzaji)
   const dashboardTo = dashboardSide === "buyer" ? "/dashboard/buyer" : "/dashboard/overview";
   const dashboardLabel = lang === "sw" ? "Dashibodi" : "Dashboard";
 
@@ -88,7 +87,6 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
   const { theme, toggle: handleTheme } = useTheme();
   const navRef = useRef(null);
 
-  // SAFE: getCatLabel sasa inarudisha STRING kila mara
   const getCatLabel = (cat) => {
     if (!cat) return "";
     const labelLang = safeStr(cat.label?.[lang]);
@@ -108,7 +106,6 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
     return "";
   };
 
-  // SAFE: getCatKey sasa inarudisha STRING kila mara
   const getCatKey = (cat) => {
     if (!cat) return "";
     const key = safeStr(cat.key);
@@ -225,7 +222,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
       "rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap",
       isActive
         ? "bg-white/[0.10] text-white"
-        : "text-white/75 hover:bg-white/[0.06] hover:text-white"
+        : "text-white/90 hover:bg-white/[0.06] hover:text-white"
     );
 
   return (
@@ -239,7 +236,6 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
       >
         <div className="container">
           <div className="flex h-16 items-center gap-3">
-            {/* ── Left: hamburger + logo ───────────────────── */}
             <button
               onClick={() => setMobileOpen(true)}
               className="grid h-10 w-10 place-items-center rounded-lg text-white transition-colors hover:bg-white/[0.08] lg:hidden"
@@ -265,19 +261,17 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
               </span>
             </Link>
 
-            {/* ── Center: nav links ────────────────────────── */}
             <nav className="ml-3 hidden min-w-0 flex-1 items-center gap-0.5 lg:flex">
               <NavLink to="/" end className={navLinkCls}>
                 {lang === "sw" ? "Nyumbani" : "Home"}
               </NavLink>
 
-              {/* Categories dropdown */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => toggleMenu("cat")}
                   aria-expanded={openMenu === "cat"}
-                  className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-white/75 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-white/90 transition-colors hover:bg-white/[0.06] hover:text-white"
                 >
                   {lang === "sw" ? "Kategoria" : "Categories"}
                   <Chev open={openMenu === "cat"} />
@@ -292,7 +286,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                           <Link
                             key={catKey}
                             to={`/kategoria/${catKey}`}
-                            className="flex items-center gap-2.5 px-4 py-2 text-sm text-white/85 transition-colors hover:bg-white/[0.06] hover:text-white"
+                            className="flex items-center gap-2.5 px-4 py-2 text-sm text-white/95 transition-colors hover:bg-white/[0.06] hover:text-white"
                           >
                             <span className="truncate">{catLabel}</span>
                           </Link>
@@ -317,7 +311,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                   <Link
                     key={l.to}
                     to={l.to}
-                    className="rounded-lg px-3 py-2 text-sm font-medium text-white/75 transition-colors hover:bg-white/[0.06] hover:text-white"
+                    className="rounded-lg px-3 py-2 text-sm font-medium text-white/90 transition-colors hover:bg-white/[0.06] hover:text-white"
                   >
                     {lang === "sw" ? l.label.sw : l.label.en}
                   </Link>
@@ -327,7 +321,6 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                   <NavLink to="/kuhusu" className={navLinkCls}>
                     {lang === "sw" ? "Kuhusu" : "About"}
                   </NavLink>
-                  {/* Listings → /mali-zote */}
                   <NavLink to="/mali-zote" className={navLinkCls}>
                     {lang === "sw" ? "Mali Zote" : "Listings"}
                   </NavLink>
@@ -337,7 +330,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                       type="button"
                       onClick={() => toggleMenu("help")}
                       aria-expanded={openMenu === "help"}
-                      className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-white/75 transition-colors hover:bg-white/[0.06] hover:text-white"
+                      className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-white/90 transition-colors hover:bg-white/[0.06] hover:text-white"
                     >
                       {lang === "sw" ? "Msaada" : "Help"}
                       <Chev open={openMenu === "help"} />
@@ -348,7 +341,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                           <Link
                             key={item.to}
                             to={item.to}
-                            className="block px-4 py-2 text-sm text-white/85 transition-colors hover:bg-white/[0.06] hover:text-white"
+                            className="block px-4 py-2 text-sm text-white/95 transition-colors hover:bg-white/[0.06] hover:text-white"
                           >
                             {lang === "sw" ? item.label.sw : item.label.en}
                           </Link>
@@ -360,24 +353,21 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
               )}
             </nav>
 
-            {/* ── Right: actions ───────────────────────────── */}
             <div className="ml-auto flex shrink-0 items-center gap-0.5 lg:gap-1">
-              {/* Theme */}
               <button
                 onClick={handleTheme}
                 aria-label={theme === "dark" ? "Light mode" : "Dark mode"}
-                className="hidden h-10 w-10 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white sm:grid"
+                className="hidden h-10 w-10 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/[0.08] hover:text-white sm:grid"
               >
                 {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
               </button>
 
-              {/* Language — visible on ALL screens (mobile + desktop) */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => toggleMenu("lang")}
                   aria-expanded={openMenu === "lang"}
-                  className="flex h-9 items-center gap-1 rounded-full border border-white/20 px-2.5 text-xs font-semibold uppercase tracking-wider text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white sm:h-10 sm:gap-1.5 sm:px-3 sm:text-xs"
+                  className="flex h-9 items-center gap-1 rounded-full border border-white/20 px-2.5 text-xs font-semibold uppercase tracking-wider text-white/90 transition-colors hover:bg-white/[0.08] hover:text-white sm:h-10 sm:gap-1.5 sm:px-3 sm:text-xs"
                 >
                   <Globe size={12} className="sm:hidden" />
                   <Globe size={14} className="hidden sm:block" />
@@ -393,7 +383,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                           "flex w-full items-center justify-between px-4 py-2.5 text-sm transition-colors",
                           lang === l.code
                             ? "bg-white/[0.06] text-white"
-                            : "text-white/75 hover:bg-white/[0.04] hover:text-white"
+                            : "text-white/90 hover:bg-white/[0.04] hover:text-white"
                         )}
                       >
                         {l.native}
@@ -406,19 +396,17 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
 
               <NotificationBell />
 
-              {/* Rudi Dashibodi (mtumiaji aliyeingia) */}
               {user && (
                 <Link
                   to={dashboardTo}
                   aria-label={dashboardLabel}
                   title={dashboardLabel}
-                  className="relative hidden h-10 w-10 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white sm:grid"
+                  className="relative hidden h-10 w-10 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/[0.08] hover:text-white sm:grid"
                 >
                   <LayoutDashboard size={19} />
                 </Link>
               )}
 
-              {/* User / Login */}
               {user ? (
                 <div className="relative">
                   <button
@@ -445,7 +433,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                         <p className="truncate text-sm font-semibold text-white">
                           {safeStr(user.name) || "User"}
                         </p>
-                        <p className="truncate text-xs text-white/55">
+                        <p className="truncate text-xs text-white/60">
                           {safeStr(user.email)}
                         </p>
                       </div>
@@ -457,7 +445,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                         <Link
                           key={to}
                           to={to}
-                          className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-white/85 transition-colors hover:bg-white/[0.06] hover:text-white"
+                          className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-white/95 transition-colors hover:bg-white/[0.06] hover:text-white"
                         >
                           <Icon size={16} className="text-white/55" />
                           {label}
@@ -465,14 +453,14 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                       ))}
                       <button
                         onClick={handleShare}
-                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm text-white/85 transition-colors hover:bg-white/[0.06] hover:text-white"
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm text-white/95 transition-colors hover:bg-white/[0.06] hover:text-white"
                       >
                         <Share2 size={16} className="text-white/55" />
                         {lang === "sw" ? "Shiriki SokoMkononi" : "Share SokoMkononi"}
                       </button>
                       <button
                         onClick={handleTheme}
-                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm text-white/85 transition-colors hover:bg-white/[0.06] hover:text-white"
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm text-white/95 transition-colors hover:bg-white/[0.06] hover:text-white"
                       >
                         {theme === "dark" ? <Sun size={16} className="text-white/55" /> : <Moon size={16} className="text-white/55" />}
                         {theme === "dark"
@@ -546,13 +534,13 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
             )}
             <Link
               to="/"
-              className="flex items-center rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex items-center rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               {lang === "sw" ? "Nyumbani" : "Home"}
             </Link>
             <button
               onClick={() => setMobileSub((v) => (v === "cat" ? null : "cat"))}
-              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               <span>{lang === "sw" ? "Kategoria" : "Categories"}</span>
               <Chev open={mobileSub === "cat"} />
@@ -566,7 +554,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                     <Link
                       key={catKey}
                       to={`/kategoria/${catKey}`}
-                      className="block rounded-lg px-3 py-2 text-sm text-white/65 hover:bg-white/[0.05] hover:text-white"
+                      className="block rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/[0.05] hover:text-white"
                     >
                       {catLabel}
                     </Link>
@@ -580,22 +568,21 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                 </Link>
               </div>
             )}
-            {/* Listings → /mali-zote (mobile) */}
             <Link
               to="/mali-zote"
-              className="flex items-center rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex items-center rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               {lang === "sw" ? "Mali Zote" : "Listings"}
             </Link>
             <Link
               to="/kuhusu"
-              className="flex items-center rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex items-center rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               {lang === "sw" ? "Kuhusu" : "About"}
             </Link>
             <button
               onClick={() => setMobileSub((v) => (v === "help" ? null : "help"))}
-              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               <span>{lang === "sw" ? "Msaada" : "Help"}</span>
               <Chev open={mobileSub === "help"} />
@@ -606,7 +593,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                   <Link
                     key={item.to}
                     to={item.to}
-                    className="block rounded-lg px-3 py-2 text-sm text-white/65 hover:bg-white/[0.05] hover:text-white"
+                    className="block rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/[0.05] hover:text-white"
                   >
                     {lang === "sw" ? item.label.sw : item.label.en}
                   </Link>
@@ -615,7 +602,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
             )}
             <button
               onClick={handleTheme}
-              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               <div className="flex items-center gap-2">
                 {theme === "dark" ? <Sun size={16} className="text-white/60" /> : <Moon size={16} className="text-white/60" />}
@@ -627,7 +614,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
             </button>
             <button
               onClick={() => setMobileSub((v) => (v === "lang" ? null : "lang"))}
-              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/85 hover:bg-white/[0.06] hover:text-white"
+              className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-base font-medium text-white/90 hover:bg-white/[0.06] hover:text-white"
             >
               <div className="flex items-center gap-2">
                 <Globe size={16} className="text-white/60" />
@@ -653,7 +640,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                       "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm transition-colors",
                       lang === l.code
                         ? "bg-white/[0.08] font-semibold text-white"
-                        : "text-white/65 hover:bg-white/[0.05] hover:text-white"
+                        : "text-white/70 hover:bg-white/[0.05] hover:text-white"
                     )}
                   >
                     <span>{l.native}</span>

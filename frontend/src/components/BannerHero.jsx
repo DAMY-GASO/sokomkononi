@@ -54,8 +54,13 @@ export default function BannerHero() {
           <img
             src={b.imageUrl}
             alt={title || "Banner"}
+            width="1920"
+            height="800"
+            fetchPriority="high"
+            decoding="async"
             className="absolute inset-0 w-full h-full object-cover"
             loading="eager"
+            onError={(e) => { e.currentTarget.style.display = "none"; }}
           />
         ) : (
           <div

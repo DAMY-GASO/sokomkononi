@@ -81,7 +81,6 @@ export default function Footer({ selectedLang: propLang }) {
   const whatsappNumber = contactInfo?.whatsapp || "255743895038";
   const address = contactInfo?.address || "Dar es Salaam, Tanzania";
 
-  // Dynamic Social URLs kutoka Contact Info
   const SOCIAL = [
     { href: contactInfo?.facebook,  icon: Facebook,  label: "Facebook"  },
     { href: contactInfo?.instagram, icon: Instagram, label: "Instagram" },
@@ -143,7 +142,7 @@ export default function Footer({ selectedLang: propLang }) {
               <h2 className="mt-4 text-[clamp(1.5rem,3vw,2rem)] font-bold leading-tight text-white">
                 {t("PAKUA SOKOMKONONI", "GET SOKOMKONONI")}
               </h2>
-              <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/60">
+              <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/75">
                 {t("Fanya biashara kwa urahisi zaidi ukiwa popote — pata taarifa za deals zako, tafuta mali, na wasiliana na Madalali/Wateja moja kwa moja kutoka simu yako.",
                    "Do business more easily wherever you are — get deal notifications, search properties, and communicate with Agents/Customers directly from your phone.")}
               </p>
@@ -184,15 +183,15 @@ export default function Footer({ selectedLang: propLang }) {
               <img src="/logo.webp" alt="SokoMkononi" className="h-9 w-9 rounded-full object-cover" />
               <span className="text-base font-bold text-white">Soko<span className="text-gold">Mkononi</span></span>
             </Link>
-            <p className="max-w-xs text-sm leading-relaxed text-white/55">
+            <p className="max-w-xs text-sm leading-relaxed text-white/80">
               {t("Jukwaa la kuaminika la kununua na kuuza mali nchini Tanzania.", "A trusted platform for buying and selling property in Tanzania.")}
             </p>
             <ul className="space-y-2.5 text-sm">
-              <li className="flex items-center gap-2.5 text-white/60">
+              <li className="flex items-center gap-2.5 text-white/80">
                 <Mail size={16} className="shrink-0 text-white/35" />
                 <a href={`mailto:${email}`} className="hover:text-white">{email}</a>
               </li>
-              <li className="flex items-center gap-2.5 text-white/60">
+              <li className="flex items-center gap-2.5 text-white/80">
                 <Phone size={16} className="shrink-0 text-white/35" />
                 <a href={`tel:${phone}`} className="hover:text-white">{phone}</a>
                 <a
@@ -205,7 +204,7 @@ export default function Footer({ selectedLang: propLang }) {
                   <WhatsAppIcon size={14} />
                 </a>
               </li>
-              <li className="flex items-center gap-2.5 text-white/60">
+              <li className="flex items-center gap-2.5 text-white/80">
                 <MapPin size={16} className="shrink-0 text-white/35" />
                 {address}
               </li>
@@ -222,7 +221,7 @@ export default function Footer({ selectedLang: propLang }) {
           </div>
           {columns.map((col) => (
             <div key={col.title} className="lg:col-span-2">
-              <h4 className="mb-4 text-xs font-bold uppercase tracking-[0.16em] text-white/45">{col.title}</h4>
+              <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.16em] text-white/75">{col.title}</h3>
               <ul className="space-y-2.5">
                 {col.links.map((l) => (
                   <li key={l.to}><Link to={l.to} className="text-sm text-white/70 transition-colors hover:text-white">{l.label}</Link></li>
@@ -231,7 +230,7 @@ export default function Footer({ selectedLang: propLang }) {
             </div>
           ))}
           <div className="lg:col-span-2">
-            <h4 className="mb-4 text-xs font-bold uppercase tracking-[0.16em] text-white/45">{t("Karibu", "Say hi")}</h4>
+            <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.16em] text-white/75">{t("Karibu", "Say hi")}</h3>
             <Link to="/mawasiliano" className="group flex items-center justify-between gap-2 rounded-xl border border-white/20 px-4 py-3 text-sm font-medium text-white transition-all hover:border-white/30 hover:bg-white/[0.06]">
               {t("Andika ujumbe", "Send a message")}
               <ArrowUpRight size={16} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
@@ -240,14 +239,14 @@ export default function Footer({ selectedLang: propLang }) {
         </div>
         <div className="mt-12 flex flex-col gap-6 border-t border-white/[0.08] pt-8 lg:flex-row lg:items-center lg:justify-between">
           <div className="order-2 lg:order-1">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-white/45">{t("Malipo yanakubaliwa", "Payments accepted")}</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-white/75">{t("Malipo yanakubaliwa", "Payments accepted")}</p>
             <div className="flex flex-wrap items-center gap-2">
               {PAYMENTS.map((p) => (
                 <PayLogo key={p.label} payment={p} />
               ))}
             </div>
           </div>
-          <p className="order-1 text-xs text-white/40 lg:order-2">
+          <p className="order-1 text-xs text-white/70 lg:order-2">
             © {new Date().getFullYear()} SokoMkononi. {t("Haki zote zimehifadhiwa.", "All rights reserved.")}
           </p>
         </div>

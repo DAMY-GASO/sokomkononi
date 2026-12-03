@@ -15,7 +15,7 @@ import { COLORS } from "../../pages/dashboard/components/shared.js";
 /* ── Safe color constants (always visible on the navy hero) ── */
 const HERO_TEXT   = "#FFFFFF";
 const HERO_SUB    = "#FFFFFF";
-const HERO_MUTED  = "rgba(255,255,255,0.65)";
+const HERO_MUTED  = "rgba(255,255,255,0.80)"; // iliongezwa kutoka 0.65 kwa contrast
 const HERO_ACCENT = COLORS.gold;
 
 function Typewriter({ text, speed = 22 }) {
@@ -99,7 +99,7 @@ function TrendingCard({ listing, fallbackLabel }) {
     return (
       <div className="overflow-hidden rounded-3xl p-2 shadow-2xl"
            style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.10)" }}>
-        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl skeleton" />
+        <div className="relative aspect-[4/3] overflow-hidden rounded-2xl skeleton" style={{ aspectRatio: "4 / 3" }} />
         <div className="px-3 pb-1 pt-3 space-y-2">
           <div className="h-4 rounded skeleton w-3/4" />
           <div className="h-3 rounded skeleton w-1/2" />
@@ -122,11 +122,15 @@ function TrendingCard({ listing, fallbackLabel }) {
       className="group block overflow-hidden rounded-3xl p-2 shadow-2xl backdrop-blur-md transition-transform hover:-translate-y-0.5"
       style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)" }}
     >
-      <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-white/5">
+      <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-white/5" style={{ aspectRatio: "4 / 3" }}>
         {imgUrl ? (
           <img
             src={imgUrl}
             alt={listing.title}
+            width="400"
+            height="300"
+            fetchPriority="high"
+            decoding="async"
             loading="eager"
             className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
           />
@@ -169,13 +173,11 @@ function TrendingCard({ listing, fallbackLabel }) {
   );
 }
 
-/* ── Kipengele kipya: Vitufe vya Pakua App ── */
 function AppDownloadButtons({ lang }) {
   const [appLinks] = useAppStoreLinks();
   const playUrl = (appLinks?.play || "").trim();
   const appStoreUrl = (appLinks?.appstore || "").trim();
   
-  // Kama hakuna links zote mbili, usionyeshe kitu
   if (!playUrl && !appStoreUrl) return null;
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
@@ -228,7 +230,6 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
 
   const listings = usePublicListings();
 
-  // ── Public stats kutoka backend ──
   const [publicStats, setPublicStats] = useState({
     users: 0,
     properties: 0,
@@ -303,6 +304,10 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
         src="/bahati.webp"
         alt=""
         aria-hidden="true"
+        width="1920"
+        height="1080"
+        fetchPriority="high"
+        decoding="async"
         className="absolute inset-0 -z-20 h-full w-full object-cover"
         loading="eager"
         onError={(e) => { e.currentTarget.style.display = "none"; }}
@@ -372,8 +377,8 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
             </h1>
 
             <p
-              className="mt-5 min-h-[4rem] max-w-xl text-base leading-relaxed sm:min-h-[3.5rem] sm:text-base"
-              style={{ color: "#FFFFFF" }}
+              className="mt-5 max-w-xl text-base leading-relaxed sm:text-base"
+              style={{ color: "#FFFFFF", minHeight: "4.5rem" }}
               aria-label={subtitle}
             >
               <Typewriter text={subtitle} speed={22} />
@@ -461,7 +466,6 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
               </button>
             </div>
 
-            {/* MPYA: Vitufe vya Pakua App */}
             <AppDownloadButtons lang={lang} />
 
             {/* Stats — Users, Properties, Rated */}

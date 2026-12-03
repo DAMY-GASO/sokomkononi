@@ -32,7 +32,7 @@ export default function AdvertisedSection({
         action={<Button to={viewAllTo} variant="outline" size="sm" rightIcon={<ArrowRight size={14} />}>{viewAllLabel || t("Ona Zote", "View All")}</Button>}
       />
       {listings.length === 0 ? (
-        <div className="text-center py-14 text-sm text-muted">{t("Hakuna matangazo kwa sasa.", "No advertised listings yet.")}</div>
+        <div className="text-center py-14 text-sm text-slate-600">{t("Hakuna matangazo kwa sasa.", "No advertised listings yet.")}</div>
       ) : (
         <div className={`grid ${gridCols} gap-3 sm:gap-4 stagger`}>
           {listings.map((l) => {
@@ -43,7 +43,6 @@ export default function AdvertisedSection({
 
             return (
               <div key={l.id} className="relative">
-                {/* Badge ya bluu: Imetangazwa */}
                 <span
                   className="absolute -top-2 -left-2 z-10 flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold shadow-md ring-1 ring-white/20"
                   style={{ background: COLORS.royal, color: "#FFFFFF" }}
@@ -55,7 +54,6 @@ export default function AdvertisedSection({
                   category={cat}
                   Icon={Icon}
                   lang={lang}
-                  // Zima badge ya ndani ya kadi (Inavuma) isichanganye na hii
                   hidePromoBadge
                   isSaved={savedIds.some((x) => String(x) === String(l.id))}
                   onToggleSave={onToggleSave}

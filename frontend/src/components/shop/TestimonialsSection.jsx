@@ -30,7 +30,7 @@ export default function TestimonialsSection({ testimonials }) {
           return (
             <Card key={i} className="p-6 flex flex-col gap-4">
               <div className="flex items-center gap-0.5">{[1,2,3,4,5].map((n) => (<Star key={n} size={14} fill={COLORS.gold} color={COLORS.gold} />))}</div>
-              <p className="text-sm text-secondary leading-relaxed flex-1">"{quote}"</p>
+              <p className="text-sm text-slate-700 leading-relaxed flex-1">"{quote}"</p>
               <div className="flex items-center gap-3 pt-4 border-t border-[color:rgb(var(--c-hairline))]">
                 <div className="grid h-10 w-10 place-items-center rounded-full text-sm font-bold text-white" style={{ background: "linear-gradient(135deg, #011957 0%, #0062FD 100%)" }}>{String(name).charAt(0).toUpperCase()}</div>
                 <div className="min-w-0 flex-1">
