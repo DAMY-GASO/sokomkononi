@@ -3,17 +3,17 @@
 //
 // FIX KAMILI:
 //  - normalizeMessage: inatumia effectiveUserId = currentUserId
-//    ?? _dealsUserId. Ujumbe wako mwenyewe unawekwa "me" KILA WAKATI
-//    (hata kabla hydrate kukamilika) kwa sababu _dealsUserId
-//    inawekwa mapema na useAuth.
+//    ?? _dealsUserId. Ujumbe wako mwenyewe unawekwa "me" KILA WAKATI.
 //  - normalizeDealFromApi: inatumia effectiveUserId kwa side,
-//    isBuyer, na normalizeMessage.
-//  - fetchDealDetailAsync: inapokea currentUserId (parameter ya pili)
-//    na kuweka _dealsUserId. Kama currentUserId haijatolewa,
-//    inatumia _dealsUserId.
+//    isBuyer, na normalizeMessage. Inadedupe messages kwa ID na
+//    kwa senderId+text+at (kuzuia duplicate).
+//  - fetchDealDetailAsync: inapokea currentUserId na kuweka
+//    _dealsUserId. Inadedepe messages baada ya merge.
+//  - mergeMessages: inaondoa pending ambayo ina match ya karibu
+//    na server message (kuzuia duplicate baada ya refresh).
+//  - hydrateDealsFromApi: ina-migrate ujumbe wa zamani kwenye
+//    localStorage (sender "buyer"/"seller" → "me" kama ni yako).
 //  - useDeals: inafilter kwa role kabla ya kurudisha.
-//  - filterDealsByRole: inafilter kwa d.side, fallback kwa
-//    buyerId/sellerId.
 // ============================================================
 import { useEffect, useState, useMemo } from "react";
 import { dealsApi } from "../api/deals.js";
@@ -24,8 +24,6 @@ import { getUser as getUserById } from "./usersStore.js";
 const STORAGE_KEY = "sokomkononi_deals_v1";
 const UPDATE_EVENT = "sokomkononi:deals-updated";
 
-// _dealsUserId imehamishwa juu ili normalizeMessage/normalizeDealFromApi
-// iweze kuitumia kama fallback.
 let _dealsUserId = null;
 
 function readFromStorage() {
@@ -74,14 +72,108 @@ const API_TO_FRONTEND_DEAL_STATUS = {
   EXPIRED: "cancelled",
 };
 
-// Ujumbe ambao bado haujafika kwa seva usifutwe na refresh.
+// ============================================================
+// MERGE MESSAGES — FIX: ondoa pending ambayo ina match ya karibu
+// na server message (senderId + text + at ndani ya sekunde 10)
+// ============================================================
 function mergeMessages(serverMsgs = [], existingMsgs = []) {
   const isPending = (m) =>
     m.sendStatus === "failed" || m.sendStatus === "sending";
+
   const pending = existingMsgs.filter(
-    (m) => isPending(m) && !serverMsgs.some((s) => sameId(s.id, m.id))
+    (m) => isPending(m) && !serverMsgs.some((s) => sameId(s.id, m.id)),
   );
-  return [...serverMsgs, ...pending];
+
+  // FIX: ondoa pending ambayo ina match ya karibu na server message
+  const filteredPending = pending.filter((p) => {
+    const hasMatch = serverMsgs.some((s) => {
+      if (sameId(s.id, p.id)) return true;
+      const pSid = p.senderId ?? p.sender_id ?? null;
+      const sSid = s.senderId ?? s.sender_id ?? null;
+      if (pSid == null || sSid == null) return false;
+      if (String(pSid) !== String(sSid)) return false;
+      if (String(p.text || "") !== String(s.text || "")) return false;
+      const pAt = new Date(p.at || 0).getTime();
+      const sAt = new Date(s.at || 0).getTime();
+      return Math.abs(pAt - sAt) < 10000;
+    });
+    return !hasMatch;
+  });
+
+  return [...serverMsgs, ...filteredPending];
+}
+
+// ============================================================
+// MIGRATION: rekebisha sender ya ujumbe uliopo kwenye localStorage
+// ============================================================
+function migrateDealMessages(deals, currentUserId) {
+  if (!Array.isArray(deals)) return deals;
+  if (currentUserId == null) return deals;
+
+  const uid = String(currentUserId);
+  let anyChanged = false;
+
+  const next = deals.map((d) => {
+    if (!d) return d;
+
+    const buyerId = d.buyerId ?? d.buyer_id ?? null;
+    const sellerId = d.sellerId ?? d.seller_id ?? null;
+    const messages = Array.isArray(d.messages) ? d.messages : [];
+
+    if (!messages.length) return d;
+
+    let dealChanged = false;
+    const newMessages = messages.map((m) => {
+      if (!m) return m;
+      if (
+        m.kind === "SYSTEM" ||
+        m.kind === "ADMIN" ||
+        m.sender === "system" ||
+        m.sender === "admin"
+      ) {
+        return m;
+      }
+
+      const senderId =
+        m.sender_id ?? m.senderId ?? m.user_id ?? m.userId ?? null;
+
+      let sender;
+      if (senderId != null && String(senderId) === uid) {
+        sender = "me";
+      } else if (
+        senderId != null &&
+        buyerId != null &&
+        String(senderId) === String(buyerId)
+      ) {
+        sender = "buyer";
+      } else if (
+        senderId != null &&
+        sellerId != null &&
+        String(senderId) === String(sellerId)
+      ) {
+        sender = "seller";
+      } else {
+        sender = m.sender;
+      }
+
+      if (sender !== m.sender) {
+        dealChanged = true;
+        return {
+          ...m,
+          sender,
+          senderId: senderId ?? m.senderId ?? null,
+          sender_id: senderId ?? m.sender_id ?? null,
+        };
+      }
+      return m;
+    });
+
+    if (!dealChanged) return d;
+    anyChanged = true;
+    return { ...d, messages: newMessages };
+  });
+
+  return anyChanged ? next : deals;
 }
 
 // ============================================================
@@ -147,7 +239,7 @@ function resolveCurrentOffer(raw, offers) {
     const sorted = [...arr].sort(
       (a, b) =>
         new Date(b.created_at || b.createdAt || 0) -
-        new Date(a.created_at || a.createdAt || 0)
+        new Date(a.created_at || a.createdAt || 0),
     );
     const latest = sorted[0];
     const n = Number(latest?.amount ?? latest?.offer_amount ?? latest?.value);
@@ -179,11 +271,18 @@ function resolveMeta(raw, listing, listingId) {
     raw?.category ||
     null;
   let location =
-    listing?.location || listing?.region || listing?.address ||
-    raw?.location || raw?.listing_location || "";
+    listing?.location ||
+    listing?.region ||
+    listing?.address ||
+    raw?.location ||
+    raw?.listing_location ||
+    "";
   let listingTitle =
-    listing?.title || listing?.name ||
-    raw?.listing_title || raw?.listing_name || "";
+    listing?.title ||
+    listing?.name ||
+    raw?.listing_title ||
+    raw?.listing_name ||
+    "";
   if (!category || !location || !listingTitle) {
     const id =
       (listing && typeof listing === "object" && listing.id) ??
@@ -223,9 +322,6 @@ function _nameOf(...objs) {
   return "";
 }
 
-// ============================================================
-// SIDE RESOLUTION
-// ============================================================
 function resolveSide(buyerId, sellerId, currentUserId) {
   if (currentUserId == null) return null;
   const uid = String(currentUserId);
@@ -236,7 +332,6 @@ function resolveSide(buyerId, sellerId, currentUserId) {
 
 // ============================================================
 // NORMALIZE MESSAGE
-// FIX: effectiveUserId = currentUserId ?? _dealsUserId
 // ============================================================
 function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
   const senderId = raw.sender_id ?? raw.senderId ?? raw.sender ?? null;
@@ -265,6 +360,7 @@ function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
     id: raw.id,
     sender,
     senderId,
+    sender_id: senderId,
     senderName: raw.sender_name || raw.senderName || "",
     text: raw.text || "",
     imageUrl: raw.attachment_url || raw.attachmentUrl || null,
@@ -282,8 +378,43 @@ function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
 }
 
 // ============================================================
+// DEDUPE MESSAGES — FIX: ondoa duplicate kwa ID na kwa
+// senderId + text + at (rounded to nearest second)
+// ============================================================
+function dedupeMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  const seenIds = new Set();
+  const seenSigs = new Set();
+  const result = [];
+  for (const m of messages) {
+    if (!m) continue;
+    const idKey = String(m.id);
+    if (seenIds.has(idKey)) continue;
+    seenIds.add(idKey);
+
+    // Kwa ujumbe wa USER (si system/admin), dedupe kwa signature
+    if (
+      m.kind !== "SYSTEM" &&
+      m.kind !== "ADMIN" &&
+      m.sender !== "system" &&
+      m.sender !== "admin"
+    ) {
+      const sid = m.senderId ?? m.sender_id ?? null;
+      if (sid != null) {
+        const at = new Date(m.at || 0).getTime();
+        const sig = `${sid}|${String(m.text || "")}|${Math.round(at / 1000)}`;
+        if (seenSigs.has(sig)) continue;
+        seenSigs.add(sig);
+      }
+    }
+
+    result.push(m);
+  }
+  return result.sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
+}
+
+// ============================================================
 // NORMALIZE DEAL
-// FIX: effectiveUserId = currentUserId ?? _dealsUserId
 // ============================================================
 function normalizeDealFromApi(raw, currentUserId) {
   if (!raw) return null;
@@ -330,7 +461,7 @@ function normalizeDealFromApi(raw, currentUserId) {
   const meta = resolveMeta(
     raw,
     listing,
-    listingId ?? raw?.listing_id ?? raw?.listing
+    listingId ?? raw?.listing_id ?? raw?.listing,
   );
 
   const listingCached =
@@ -343,10 +474,7 @@ function normalizeDealFromApi(raw, currentUserId) {
     Number(listingCached?.price) ||
     0;
   const listingStatus =
-    listing?.status ||
-    raw?.listing_status ||
-    listingCached?.status ||
-    null;
+    listing?.status || raw?.listing_status || listingCached?.status || null;
   const listingImages =
     (Array.isArray(listing?.photos) && listing.photos) ||
     (Array.isArray(listing?.images) && listing.images) ||
@@ -358,13 +486,43 @@ function normalizeDealFromApi(raw, currentUserId) {
   const lockedReason = raw.locked_reason || raw.lockedReason || "";
   const lockedAt = raw.locked_at || raw.lockedAt || null;
   const lockedByName =
-    raw.locked_by_name || raw.lockedByName ||
+    raw.locked_by_name ||
+    raw.lockedByName ||
     (raw.locked_by && typeof raw.locked_by === "object"
       ? raw.locked_by.name || ""
       : "") ||
     "";
   const cancelledByAdmin =
     raw.cancelled_by_admin === true || raw.cancelledByAdmin === true;
+
+  // ── FIX: dedupe messages ──
+  const allMessages = [
+    ...(raw.messages || []).map((m) =>
+      normalizeMessage(m, effectiveUserId, buyerId, sellerId),
+    ),
+    ...(raw.offers || []).map((o) => {
+      const offerSenderId = o.offered_by ?? o.sender_id ?? null;
+      const isMine = sameId(offerSenderId, effectiveUserId);
+      let offerSender;
+      if (isMine) offerSender = "me";
+      else if (sameId(offerSenderId, buyerId)) offerSender = "buyer";
+      else if (sameId(offerSenderId, sellerId)) offerSender = "seller";
+      else offerSender = "them";
+      return {
+        id: o.id,
+        sender: offerSender,
+        senderId: offerSenderId,
+        sender_id: offerSenderId,
+        senderName: o.offered_by_name || "",
+        text: o.message || "",
+        kind: "USER",
+        isHidden: false,
+        offerAmount: Number(o.amount) || null,
+        at: o.created_at,
+        status: o.status,
+      };
+    }),
+  ];
 
   return {
     id: raw.id,
@@ -379,7 +537,7 @@ function normalizeDealFromApi(raw, currentUserId) {
     askingPrice: resolveAskingPrice(
       raw,
       listing,
-      listingId ?? raw?.listing_id ?? raw?.listing
+      listingId ?? raw?.listing_id ?? raw?.listing,
     ),
     currentOffer: resolveCurrentOffer(raw, raw?.offers),
     counterpartyName:
@@ -425,7 +583,8 @@ function normalizeDealFromApi(raw, currentUserId) {
             (raw.payment_state.awaiting === "seller" && !isBuyer),
           stage: raw.payment_state.stage || "",
           finalPaymentDueAt: raw.payment_state.final_payment_due_at || null,
-          sellerResponseDueAt: raw.payment_state.seller_response_due_at || null,
+          sellerResponseDueAt:
+            raw.payment_state.seller_response_due_at || null,
           proofAttempts: raw.payment_state.proof_attempts ?? 0,
           proofAttemptsLeft: raw.payment_state.proof_attempts_left ?? 3,
           disputeReason: raw.payment_state.dispute_reason || "",
@@ -480,32 +639,8 @@ function normalizeDealFromApi(raw, currentUserId) {
 
     _rawStatus: statusRaw,
 
-    messages: [
-      ...(raw.messages || []).map((m) =>
-        normalizeMessage(m, effectiveUserId, buyerId, sellerId)
-      ),
-      ...(raw.offers || []).map((o) => {
-        const offerSenderId = o.offered_by ?? o.sender_id ?? null;
-        const isMine = sameId(offerSenderId, effectiveUserId);
-        let offerSender;
-        if (isMine) offerSender = "me";
-        else if (sameId(offerSenderId, buyerId)) offerSender = "buyer";
-        else if (sameId(offerSenderId, sellerId)) offerSender = "seller";
-        else offerSender = "them";
-        return {
-          id: o.id,
-          sender: offerSender,
-          senderId: offerSenderId,
-          senderName: o.offered_by_name || "",
-          text: o.message || "",
-          kind: "USER",
-          isHidden: false,
-          offerAmount: Number(o.amount) || null,
-          at: o.created_at,
-          status: o.status,
-        };
-      }),
-    ].sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0)),
+    // ── FIX: dedupe messages ──
+    messages: dedupeMessages(allMessages),
   };
 }
 
@@ -517,6 +652,14 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
   if (_dealsUserId == null) {
     return { source: "skipped", count: getDeals().length };
   }
+
+  // ── FIX: migration ya ujumbe wa zamani ──
+  const existingBefore = getDeals();
+  const migratedExisting = migrateDealMessages(existingBefore, _dealsUserId);
+  if (migratedExisting !== existingBefore) {
+    saveDeals(migratedExisting);
+  }
+
   try {
     const params = { page_size: 200 };
     if (role) params.role = role;
@@ -526,6 +669,7 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
     const normalized = rawList
       .map((raw) => normalizeDealFromApi(raw, _dealsUserId))
       .filter(Boolean);
+
     const existingById = new Map(getDeals().map((d) => [String(d.id), d]));
     const merged = normalized.map((d) => {
       const old = existingById.get(String(d.id));
@@ -533,13 +677,36 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
       const oldMsgs = Array.isArray(old.messages) ? old.messages : [];
       const newMsgs = Array.isArray(d.messages) ? d.messages : [];
       if (newMsgs.length >= oldMsgs.length) return d;
-      const ids = new Set(oldMsgs.map((m) => String(m.id)));
-      const extra = newMsgs.filter((m) => !ids.has(String(m.id)));
+
+      // ── FIX: unganisha, rekebisha sender, kisha dedupe ──
+      const ids = new Set(newMsgs.map((m) => String(m.id)));
+      const extra = oldMsgs.filter((m) => !ids.has(String(m.id)));
+
+      const fixedExtra = extra.map((m) => {
+        const sid = m.sender_id ?? m.senderId ?? null;
+        if (sid != null && String(sid) === String(_dealsUserId)) {
+          return { ...m, sender: "me" };
+        }
+        if (
+          sid != null &&
+          d.buyerId != null &&
+          String(sid) === String(d.buyerId)
+        ) {
+          return { ...m, sender: "buyer" };
+        }
+        if (
+          sid != null &&
+          d.sellerId != null &&
+          String(sid) === String(d.sellerId)
+        ) {
+          return { ...m, sender: "seller" };
+        }
+        return m;
+      });
+
       return {
         ...d,
-        messages: [...oldMsgs, ...extra].sort(
-          (a, b) => new Date(a.at || 0) - new Date(b.at || 0)
-        ),
+        messages: dedupeMessages([...newMsgs, ...fixedExtra]),
       };
     });
     saveDeals(merged);
@@ -616,7 +783,7 @@ export async function fetchAdminDealDetailAsync(dealId) {
     saveDeals(
       existing
         ? current.map((d) => (sameId(d.id, dealId) ? merged : d))
-        : [deal, ...current]
+        : [deal, ...current],
     );
 
     return { ok: true, deal: merged };
@@ -627,7 +794,7 @@ export async function fetchAdminDealDetailAsync(dealId) {
 
 // ============================================================
 // FETCH DEAL DETAIL
-// FIX: inapokea currentUserId (parameter ya pili)
+// FIX: inapokea currentUserId; dedupe baada ya merge
 // ============================================================
 export async function fetchDealDetailAsync(dealId, currentUserId = null) {
   if (!dealId) return { ok: false, error: new Error("dealId is required") };
@@ -647,7 +814,7 @@ export async function fetchDealDetailAsync(dealId, currentUserId = null) {
     }
     if (deal.listingId != null && (!deal.listingTitle || !deal.listingPrice)) {
       const l = getListings().find(
-        (x) => String(x.id) === String(deal.listingId)
+        (x) => String(x.id) === String(deal.listingId),
       );
       if (l) {
         if (!deal.listingTitle) deal.listingTitle = l.title || "";
@@ -672,13 +839,50 @@ export async function fetchDealDetailAsync(dealId, currentUserId = null) {
           location: deal.location || existing.location || "",
           askingPrice: deal.askingPrice || existing.askingPrice || 0,
           currentOffer: deal.currentOffer || existing.currentOffer || 0,
-          messages: mergeMessages(deal.messages, existing.messages),
+          messages: dedupeMessages(
+            mergeMessages(deal.messages, existing.messages),
+          ),
         }
       : deal;
+
+    // ── FIX: rekebisha sender ya ujumbe wote kwenye merged ──
+    if (Array.isArray(merged.messages)) {
+      merged.messages = merged.messages.map((m) => {
+        if (
+          m.kind === "SYSTEM" ||
+          m.kind === "ADMIN" ||
+          m.sender === "system" ||
+          m.sender === "admin"
+        ) {
+          return m;
+        }
+        const sid =
+          m.sender_id ?? m.senderId ?? m.user_id ?? m.userId ?? null;
+        if (sid != null && String(sid) === String(_dealsUserId)) {
+          return { ...m, sender: "me" };
+        }
+        if (
+          sid != null &&
+          merged.buyerId != null &&
+          String(sid) === String(merged.buyerId)
+        ) {
+          return { ...m, sender: "buyer" };
+        }
+        if (
+          sid != null &&
+          merged.sellerId != null &&
+          String(sid) === String(merged.sellerId)
+        ) {
+          return { ...m, sender: "seller" };
+        }
+        return m;
+      });
+    }
+
     saveDeals(
       existing
         ? current.map((d) => (sameId(d.id, dealId) ? merged : d))
-        : [deal, ...current]
+        : [deal, ...current],
     );
     return { ok: true, deal: merged };
   } catch (err) {
@@ -708,7 +912,7 @@ export async function getOrCreateDealAsync({
       return {
         ok: false,
         error: new Error(
-          "Huwezi kuanzisha deal kwenye tangazo lako mwenyewe."
+          "Huwezi kuanzisha deal kwenye tangazo lako mwenyewe.",
         ),
       };
     }
@@ -752,7 +956,7 @@ export async function sendOfferAsync(
   amount,
   message = "",
   respondedTo = null,
-  currentUserId = null
+  currentUserId = null,
 ) {
   const previous = getDeals();
   const deal = previous.find((d) => sameId(d.id, dealId));
@@ -762,7 +966,7 @@ export async function sendOfferAsync(
     return {
       ok: false,
       error: new Error(
-        "Deal Room imesimamishwa na admin — haiwezi kupokea offers."
+        "Deal Room imesimamishwa na admin — haiwezi kupokea offers.",
       ),
     };
   }
@@ -831,11 +1035,11 @@ export async function sendOfferAsync(
             ? {
                 ...d,
                 messages: (d.messages || []).map((m) =>
-                  m.id === tempMsgId ? realMsg : m
+                  m.id === tempMsgId ? realMsg : m,
                 ),
               }
-            : d
-        )
+            : d,
+        ),
       );
     }
     return { ok: true, offer: raw };
@@ -852,7 +1056,7 @@ export async function sendOfferAsync(
 export async function acceptOfferAsync(
   dealId,
   offerId,
-  currentUserId = null
+  currentUserId = null,
 ) {
   const previous = getDeals();
   const deal = previous.find((d) => sameId(d.id, dealId));
@@ -862,7 +1066,7 @@ export async function acceptOfferAsync(
     return {
       ok: false,
       error: new Error(
-        "Deal Room imesimamishwa na admin — haiwezi kukubali offer."
+        "Deal Room imesimamishwa na admin — haiwezi kukubali offer.",
       ),
     };
   }
@@ -880,7 +1084,7 @@ export async function acceptOfferAsync(
     }
 
     const targetOffer = (deal.messages || []).find(
-      (m) => m.offerAmount && sameId(m.id, offerId)
+      (m) => m.offerAmount && sameId(m.id, offerId),
     );
     if (targetOffer && targetOffer.sender === "me") {
       return {
@@ -894,8 +1098,8 @@ export async function acceptOfferAsync(
     previous.map((d) =>
       sameId(d.id, dealId)
         ? { ...d, status: "accepted", agreedAt: new Date().toISOString() }
-        : d
-    )
+        : d,
+    ),
   );
 
   try {
@@ -919,8 +1123,8 @@ export async function cancelDealAsync(dealId, reason = "") {
     previous.map((d) =>
       sameId(d.id, dealId)
         ? { ...d, status: "cancelled", cancelReason: reason }
-        : d
-    )
+        : d,
+    ),
   );
 
   try {
@@ -947,6 +1151,7 @@ export async function adminSendMessageAsync(dealId, text) {
       id: raw?.id,
       sender: "admin",
       senderId: raw?.sender_id ?? null,
+      sender_id: raw?.sender_id ?? null,
       senderName: raw?.sender_name || "Admin",
       text: raw?.text || text,
       kind: "ADMIN",
@@ -1183,7 +1388,7 @@ export function useDeals(currentUserId, role = "") {
       if (!needsPrice && !needsMeta) return d;
 
       const cached = listings.find(
-        (l) => String(l.id) === String(d.listingId)
+        (l) => String(l.id) === String(d.listingId),
       );
       if (!cached) return d;
 

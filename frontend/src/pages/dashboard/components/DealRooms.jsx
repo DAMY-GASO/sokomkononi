@@ -10,14 +10,12 @@
 //  MPYA: broadcast payload inatumiwa moja kwa moja kwa message/offer;
 //     `deal_update` pekee inaita `fetchDealDetailAsync`.
 //  MPYA: unread count kwa kila chumba + browser notification.
-//  FIX: mergeServerDeal sasa inapokea user?.id ili kutafsiri sender
-//     (ujumbe wako mwenyewe usionekane upande wa pili).
+//  FIX: mergeServerDeal sasa inapokea user?.id ili kutafsiri sender.
 //  FIX: handleIncomingWs inatumia normalizeSender.
-//  FIX: filter deals kwa `side` (buyer/seller) kabla ya kutumia —
-//     ili mtumiaji asione deals za upande wa pili.
-//  FIX: KILA wito wa fetchDealDetailAsync unapitisha user?.id ili
-//     _dealsUserId iwekwe na normalizeDealFromApi ihesabu side
-//     na normalizeMessage iweke "me" kwa ujumbe wako mwenyewe.
+//  FIX: filter deals kwa `side` (buyer/seller) kabla ya kutumia.
+//  FIX: KILA wito wa fetchDealDetailAsync unapitisha user?.id.
+//  FIX: handleIncomingWs ina kinga ya duplicate kwa senderId+text+at
+//     (kuzuia ujumbe kuonekana mara mbili kabla ya refresh).
 // ============================================================
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { COLORS } from "./shared";
@@ -48,8 +46,6 @@ import { useReservationActions } from "./dealrooms/useReservationActions.js";
 
 // ============================================================
 // FIX: filter deals kwa side (buyer/seller) kwa userId
-// Inashughulikia field zote zinazowezekana: buyerId/buyer_id,
-// sellerId/seller_id, na pia deal.side kama ipo.
 // ============================================================
 function filterDealsBySide(rawDeals, side, userId) {
   if (!Array.isArray(rawDeals)) return [];
@@ -59,21 +55,15 @@ function filterDealsBySide(rawDeals, side, userId) {
 
   return rawDeals.filter((d) => {
     if (!d) return false;
-
-    // Kama deal ina `side` ya wazi, itumie kwanza
     if (d.side === "buyer" || d.side === "seller") {
       return d.side === side;
     }
-
     const buyerId = d.buyerId ?? d.buyer_id ?? d.buyer?.id ?? null;
     const sellerId = d.sellerId ?? d.seller_id ?? d.seller?.id ?? null;
-
     if (side === "buyer") {
-      // Onyesha tu kama mimi ni mnunuzi
       return buyerId != null && String(buyerId) === uid;
     }
     if (side === "seller") {
-      // Onyesha tu kama mimi ni muuzaji
       return sellerId != null && String(sellerId) === uid;
     }
     return true;
@@ -100,7 +90,6 @@ export default function DealRooms({
   const [successModalOpen, setSuccessModalOpen] = useState(false);
   const [openReserveOnMount, setOpenReserveOnMount] = useState(false);
 
-  // ── FIX: filter deals kwa side ──
   const deals = useMemo(
     () => filterDealsBySide(rawDeals, side, user?.id),
     [rawDeals, side, user?.id],
@@ -127,7 +116,6 @@ export default function DealRooms({
     }
   }, [initialDealId]);
 
-  // FIX: kama selectedId haipo kwenye deals baada ya filter, chagua ya kwanza
   useEffect(() => {
     if (!deals.length) {
       if (selectedId != null) {
@@ -164,7 +152,6 @@ export default function DealRooms({
     setSelectedId(id);
     setMobileShowDetail(true);
     setOpenReserveOnMount(false);
-    // futa unread kwa chumba hiki
     setUnreadByRoom((prev) => ({ ...prev, [id]: 0 }));
   };
 
@@ -172,7 +159,6 @@ export default function DealRooms({
   const [detailError, setDetailError] = useState({});
   const sendingRef = useRef(0);
 
-  // ── FIX: fetchDealDetailAsync inapokea user?.id ili _dealsUserId iwekwe ──
   useEffect(() => {
     if (!selectedDeal?.id) return;
     const lastFetch = detailFetchedAt[selectedDeal.id];
@@ -205,8 +191,7 @@ export default function DealRooms({
       });
   }, [selectedDeal?.id]);
 
-  // Kinga: kama room iliyochaguliwa haina ujumbe (mf. store ilifutwa na
-  // refresh ya orodha), pakia detail tena — mara 3 tu kuzuia loop.
+  // Kinga: kama room iliyochaguliwa haina ujumbe, pakia detail tena
   const emptyRetryRef = useRef({});
   useEffect(() => {
     const id = selectedDeal?.id;
@@ -259,8 +244,6 @@ export default function DealRooms({
         const p = data.payload;
         if (!p) return;
 
-        // FIX: tafsiri sender kwa normalizeSender ili ujumbe wako mwenyewe
-        // (kutoka device nyingine) usionekane upande wa pili
         const normalized = normalizeSender(
           {
             id: p.id,
@@ -273,24 +256,53 @@ export default function DealRooms({
             system_code: p.system_code,
             system_data: p.system_data,
             sender_id: p.sender_id,
+            senderId: p.sender_id,
           },
           user?.id,
         );
 
         updateDealInStore(dealId, (prev) => {
           const list = prev.messages || [];
-          // Kama ujumbe huu tayari upo (labda umetumwa na wewe mwenyewe
-          // kwenye device hii), usiongeze mara mbili
+
+          // Kinga 1: Kama ujumbe huu tayari upo kwa ID
           if (list.some((m) => String(m.id) === String(normalized.id))) {
             return prev;
           }
+
+          // FIX: Kinga 2 — kama kuna ujumbe wa "sending" wenye text sawa
+          // na senderId sawa (WebSocket ilikuja kabla ya updateDeal
+          // kubadilisha tempId → serverId). Badilisha ujumbe wa "sending"
+          // na wa WebSocket badala ya kuongeza duplicate.
+          const duplicateIndex = list.findIndex(
+            (m) =>
+              m.sendStatus === "sending" &&
+              m.senderId != null &&
+              normalized.senderId != null &&
+              String(m.senderId) === String(normalized.senderId) &&
+              String(m.text || "") === String(normalized.text || "") &&
+              Math.abs(
+                new Date(m.at || 0).getTime() -
+                  new Date(normalized.at || 0).getTime(),
+              ) < 10000,
+          );
+
+          if (duplicateIndex >= 0) {
+            return {
+              ...prev,
+              messages: list.map((m, i) =>
+                i === duplicateIndex
+                  ? { ...normalized, sendStatus: "sent" }
+                  : m,
+              ),
+            };
+          }
+
           return {
             ...prev,
             messages: [...list, normalized],
           };
         });
 
-        // ongeza unread kama si chumba active NA si ujumbe wako mwenyewe
         if (
           normalized.sender !== "me" &&
           String(roomId) !== String(wsRoomId)
@@ -301,7 +313,6 @@ export default function DealRooms({
           }));
         }
 
-        // browser notification kama ruhusa imetolewa na si ujumbe wako
         if (
           normalized.sender !== "me" &&
           notificationPermissionRef.current === "granted" &&
@@ -321,7 +332,6 @@ export default function DealRooms({
       }
 
       // ── deal_update — fetch kamili ──
-      // FIX: fetchDealDetailAsync inapokea user?.id
       if (data.type === "deal_update") {
         fetchDealDetailAsync(roomId, user?.id)
           .then((res) => {
@@ -393,7 +403,6 @@ export default function DealRooms({
       dealsApi.markRead(selectedRoomId).catch(() => {
         delete markedReadRef.current[selectedRoomId];
       });
-      // futa unread kwa chumba hiki
       setUnreadByRoom((prev) => ({ ...prev, [selectedRoomId]: 0 }));
     };
 
@@ -415,7 +424,7 @@ export default function DealRooms({
     lang,
     sendingRef,
     updateDeal,
-    user, // MPYA
+    user,
   });
 
   const { handleSendOffer, handleRespond, handleReopen } = useOfferActions({
