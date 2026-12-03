@@ -53,9 +53,6 @@ const icons = {
   ),
 };
 
-// Kurasa ambazo hazitakiwi kuwa na BottomNav (fomu, deal room, post).
-// Tunalinganisha mwanzo wa path tu — `includes("/new")` ilificha menyu hata
-// kwenye URL za kawaida kama /kategoria/new-homes.
 const HIDDEN_PREFIXES = [
   "/dashboard/post",
   "/dashboard/listings/new",
@@ -69,27 +66,19 @@ export default function BottomNav() {
   const { t, lang } = useLanguage();
   const side = useDashboardSide();
   
-  // Pata notifications kutoka store
-  // useNotifications inarudisha OBJECT { notifications, unreadCount, ... }, si array
   const { notifications } = useNotifications("user", Boolean(user));
 
-  // 1. FICHA BOTTOM NAV KWENYE KURASA ZA FOMU
   const shouldHide = useMemo(() => {
     const path = location.pathname.replace(/\/+$/, "") || "/";
     if (HIDDEN_PREFIXES.some((p) => path === p || path.startsWith(p + "/"))) return true;
-    // Deal Room mahususi: /dashboard/deals/:id au /dashboard/buyer/deals/:id
-    if (
-      DEAL_LIST_PATHS.some((p) => path.startsWith(p + "/"))
-    ) return true;
+    if (DEAL_LIST_PATHS.some((p) => path.startsWith(p + "/"))) return true;
     return false;
   }, [location.pathname]);
 
-  // 2. HESABU IDADI YA NOTIFICATIONS ZA DEALS
   const unreadDealCount = useMemo(() => {
     if (!Array.isArray(notifications)) return 0;
     return notifications.filter((n) => {
       if (n.read) return false;
-      // Hesabu za upande uliopo tu (buyer/seller), kama NotificationsPage
       const nSide = resolveNotificationSide(n);
       if (nSide !== "both" && nSide !== side) return false;
       const rawType = String(n.rawType || "").toUpperCase();
@@ -140,7 +129,6 @@ export default function BottomNav() {
       className="bottom-nav safe-bottom"
       aria-label={lang === "sw" ? "Menyu kuu" : "Main navigation"}
     >
-      {/* Home — wote */}
       <Link
         to="/"
         className={`nav-item ${isActive("/") ? "active" : ""}`}
@@ -160,25 +148,24 @@ export default function BottomNav() {
         <span>{secondLabel}</span>
       </Link>
 
-      {/* Center action — Post (seller) au Search (buyer) */}
       <Link to={actionLink} className="nav-item sell-btn">
         {actionIcon}
         <span>{actionLabel}</span>
       </Link>
 
-      {/* Deals — wote (na Badge ya idadi ya notifications) */}
       <Link
         to={dealsLink}
         state={!user ? { from: dealsTarget } : undefined}
         className={`nav-item ${isActive(dealsLink) ? "active" : ""}`}
         aria-current={isActive(dealsLink) ? "page" : undefined}
       >
-        <span className="relative inline-flex items-center justify-center">
+        <span className="relative inline-flex items-center justify-center min-w-[22px]">
           {icons.deals}
-          
-          {/* Badge ya Notifications */}
           {unreadDealCount > 0 && (
-            <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rust text-xs font-bold text-white shadow-sm ring-2 ring-white">
+            <span
+              className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rust px-1 text-[10px] font-bold text-white shadow-sm"
+              aria-label={`${unreadDealCount} unread deals`}
+            >
               {unreadDealCount > 9 ? "9+" : unreadDealCount}
             </span>
           )}
@@ -186,7 +173,6 @@ export default function BottomNav() {
         <span>Deals</span>
       </Link>
 
-      {/* Listings — wote */}
       <Link
         to={listingsLink}
         className={`nav-item ${isActive(listingsLink) ? "active" : ""}`}

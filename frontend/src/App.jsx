@@ -1,13 +1,5 @@
 // ============================================================
 // App.jsx
-//
-// Marekebisho:
-//  MPYA: `registerRestoreHandlers` inasajiliwa kabla ya Router
-//     ili undo ya listings ifanye kazi HATA baada ya refresh
-//     (memory callbacks zinapotea, lakini handler inabaki).
-//  MPYA: `usePushSubscription` inasajili push subscription mara moja
-//     mtumiaji akiingia (kwa browser notifications + push).
-//  Kila kitu kingine kimebaki kama kilivyo.
 // ============================================================
 import React, { useEffect, Suspense, lazy } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
@@ -24,17 +16,20 @@ import { usePushSubscription } from "./hooks/usePushSubscription.js";
 import UndoToast from "./components/UndoToast.jsx";
 import { ADMIN_PATH, ADMIN_LOGIN_PATH } from "./config/adminPath.js";
 
-// Hizi tunazihitaji papo hapo kwa sababu zinahusiana na Bootstrap
 import { initializeCategories, hydrateCategoriesFromApi } from "./config/categoriesStore.js";
 import { hydrateListingsFromApi, sweepGhostListings } from "./config/listingsStore.js";
 import { hydrateReservationFromApi } from "./config/feePolicy.js";
 
-// MPYA: Sajili ya restore handlers kwa undo
 import { registerRestoreHandlers } from "./config/undoStore.js";
 import { restoreListingAsync } from "./config/listingsStore.js";
 
-// ── LAZY LOADED COMPONENTS ──
-const HomePage = lazy(() => import("./pages/HomePage.jsx"));
+// ── STATIC IMPORTS (kwa LCP — hazicheleweshi) ──
+import HomePage from "./pages/HomePage.jsx";
+import Navbar from "./components/Navbar.jsx";
+import Footer from "./components/Footer.jsx";
+import BottomNav from "./components/BottomNav.jsx";
+
+// ── LAZY LOADED COMPONENTS (kurasa nyingine) ──
 const AboutPage = lazy(() => import("./pages/AboutPage.jsx"));
 const ContactPage = lazy(() => import("./pages/ContactPage.jsx"));
 const TermsPage = lazy(() => import("./pages/TermsPage.jsx"));
@@ -55,10 +50,6 @@ const CategoryPage = lazy(() => import("./pages/CategoryPage.jsx"));
 const AllListingsPage = lazy(() => import("./pages/AllListingsPage.jsx"));
 const BrowseProperties = lazy(() => import("./pages/dashboard/components/BrowseProperties.jsx"));
 
-const Navbar = lazy(() => import("./components/Navbar.jsx"));
-const Footer = lazy(() => import("./components/Footer.jsx"));
-const BottomNav = lazy(() => import("./components/BottomNav.jsx"));
-
 const ProfilePage = lazy(() => import("./pages/ProfilePage.jsx"));
 const BundlesPage = lazy(() => import("./pages/BundlesPage.jsx"));
 const DashboardShell = lazy(() => import("./pages/dashboard/components/DashboardShell.jsx"));
@@ -78,7 +69,7 @@ function PageLoader() {
   );
 }
 
-// ── Boot handlers (nje ya component ili zijisajili mara moja) ──
+// ── Boot handlers ──
 registerRestoreHandlers({
   listing: async (itemOrIds) => {
     const ids = Array.isArray(itemOrIds)
@@ -124,7 +115,6 @@ function BrowseRoute() {
   );
 }
 
-// Component ndogo ili `useAuth()` iwe ndani ya providers zote
 function PushBootstrap() {
   const { user } = useAuth();
   usePushSubscription(user?.id);

@@ -21,7 +21,6 @@ export default function AnnouncementBar() {
   const current = useMemo(() => {
     if (!Array.isArray(announcements) || announcements.length === 0) return null;
     const now = Date.now();
-    // Ficha zilizokwisha muda (ikiwa backend inatuma expiresAt)
     const live = announcements.filter((a) => {
       const exp = a?.expiresAt ? new Date(a.expiresAt).getTime() : null;
       return !exp || Number.isNaN(exp) || exp > now;
@@ -43,7 +42,6 @@ export default function AnnouncementBar() {
   const text    = message || title || "";
   if (!text) return null;
 
-  // Link ya hiari: ya ndani (/...) au https tu
   const rawLink = current.linkUrl || current.link || current.url || "";
   const link = typeof rawLink === "string" && (rawLink.startsWith("/") || rawLink.startsWith("https://")) ? rawLink : "";
   const isInternal = link.startsWith("/");
@@ -55,6 +53,8 @@ export default function AnnouncementBar() {
 
   return (
     <div
+      role="status"
+      aria-live="polite"
       style={{
         background:
           "linear-gradient(90deg, #011957 0%, #042475 50%, #0062FD 100%)",
@@ -62,15 +62,15 @@ export default function AnnouncementBar() {
       className="w-full text-white text-xs sm:text-sm"
     >
       <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2 flex items-center justify-center gap-2 sm:gap-3">
-        <Megaphone size={14} className="shrink-0 text-gold-ink" />
+        <Megaphone size={14} className="shrink-0 text-yellow-300" aria-hidden="true" />
         <span className="line-clamp-2 text-center sm:line-clamp-1">{text}</span>
         {link && (
           isInternal ? (
-            <Link to={link} className="shrink-0 font-semibold text-gold-ink underline-offset-2 hover:underline">
+            <Link to={link} className="shrink-0 font-semibold text-yellow-300 underline-offset-2 hover:underline">
               {lang === "sw" ? "Soma zaidi" : "Learn more"}
             </Link>
           ) : (
-            <a href={link} target="_blank" rel="noopener noreferrer" className="shrink-0 font-semibold text-gold-ink underline-offset-2 hover:underline">
+            <a href={link} target="_blank" rel="noopener noreferrer" className="shrink-0 font-semibold text-yellow-300 underline-offset-2 hover:underline">
               {lang === "sw" ? "Soma zaidi" : "Learn more"}
             </a>
           )
