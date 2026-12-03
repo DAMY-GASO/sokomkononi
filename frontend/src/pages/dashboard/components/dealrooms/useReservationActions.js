@@ -1,8 +1,14 @@
 // ============================================================
 // useReservationActions.js
-// FIX: kinga za ziada wakati wa kuunda transaction na kureserve
-//      (hasa free mode) — epuka "Failed to create transaction"
-//      bila maelezo ya kina.
+// FIX:
+//  - Kinga: reservation inaruhusiwa tu kama deal.status ni
+//    "accepted" au zaidi (reserved/awaiting_final_payment/...).
+//  - Kama deal bado haijakubaliana bei, onyesha ujumbe wa
+//    kuelekeza mtumiaji kukubaliana ofa kwanza.
+//  - resolveTxId inajaribu dealsApi.detail kwanza kabla ya
+//    ensureTransactionId (ili kuepuka POST /transactions/ 400).
+//  - Free mode: jaribu payReservationAsync moja kwa moja kama
+//    createReservationAsync inashindwa.
 // ============================================================
 import {
   TX_STATUS,
@@ -10,10 +16,18 @@ import {
   payReservationAsync,
   pollReservationStatusAsync,
 } from "../../../../config/transactionsStore.js";
-import { fetchDealDetailAsync } from "../../../../config/dealsStore.js";
 import { dealsApi } from "../../../../api/deals.js";
 import { callApiOrFallback } from "./apiHelpers.js";
 import { isBankMethod, isMobileMoneyMethod } from "./paymentInputHelpers.js";
+
+// Hali ambazo reservation inaruhusiwa
+const RESERVABLE_STATUSES = [
+  "accepted",
+  "reserved",
+  "awaiting_final_payment",
+  "payment_proof_submitted",
+  "completed",
+];
 
 export function useReservationActions({
   deals,
@@ -27,20 +41,13 @@ export function useReservationActions({
 }) {
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
-  // ── MPYA: jaribu kupata txId kwa njia kadhaa ──
+  // ── FIX: resolveTxId inajaribu dealsApi.detail kwanza ──
   const resolveTxId = async (deal, id) => {
     // 1. Kutoka deal yenyewe
     if (deal?.transactionId) return deal.transactionId;
     // 2. Kutoka state ya transactionIds
     if (transactionIds?.[id]) return transactionIds[id];
-    // 3. Unda mpya kwa ensureTransactionId
-    try {
-      const created = await ensureTransactionId(deal);
-      if (created) return created;
-    } catch (err) {
-      console.warn("[reserve] ensureTransactionId failed:", err);
-    }
-    // 4. Jaribu fetch detail moja kwa moja kutoka API
+    // 3. Jaribu dealsApi.detail kwanza (bila kuunda)
     try {
       const detailRes = await dealsApi.detail(deal.dealRoomId || deal.id);
       const fromDetail =
@@ -51,6 +58,23 @@ export function useReservationActions({
       }
     } catch (err) {
       console.warn("[reserve] dealsApi.detail failed:", err);
+    }
+    // 4. Mwisho: unda mpya kwa ensureTransactionId
+    //    (hii itafanikiwa tu kama backend inaruhusu — yaani deal
+    //    imekubaliana bei tayari)
+    try {
+      const created = await ensureTransactionId(deal);
+      if (created) return created;
+    } catch (err) {
+      console.warn("[reserve] ensureTransactionId failed:", err);
+      const detail =
+        err?.data?.detail ||
+        err?.data?.error?.message ||
+        err?.response?.data?.detail ||
+        err?.message;
+      if (detail) {
+        console.error("[reserve] ensureTransactionId error detail:", detail);
+      }
     }
     return null;
   };
@@ -110,20 +134,33 @@ export function useReservationActions({
       return { ok: false };
     }
 
-    // ── FIX: tumia resolveTxId iliyoboreshwa ──
-    const txId = await resolveTxId(deal, id);
-
-    if (!txId) {
+    // ── FIX: kinga — reservation inaruhusiwa tu baada ya kukubaliana bei ──
+    if (!RESERVABLE_STATUSES.includes(deal.status)) {
       alert(
         t(
-          "Imeshindwa kuunda transaction. Tafadhali refresh ukurasa kisha jaribu tena.",
-          "Failed to create transaction. Please refresh the page and try again.",
+          "Huwezi kureserve kabla ya kukubaliana bei. Tafadhali kubaliana ofa kwanza kwenye Deal Room, kisha ureserve.",
+          "You cannot reserve before agreeing on a price. Please accept an offer in the Deal Room first, then reserve.",
         ),
       );
       return { ok: false };
     }
 
-    // ── Credits path (haibadiliki) ──
+    // ── FIX: tumia resolveTxId iliyoboreshwa ──
+    const txId = await resolveTxId(deal, id);
+
+    if (!txId) {
+      // Kama bado hatuna txId baada ya kujaribu kila kitu, onyesha
+      // ujumbe unaoelekeza mtumiaji kukubaliana bei kwanza
+      alert(
+        t(
+          "Transaction haijaundwa bado. Tafadhali hakikisha mmekubaliana bei kwenye Deal Room, kisha jaribu tena.",
+          "Transaction hasn't been created yet. Please make sure you've agreed on a price in the Deal Room, then try again.",
+        ),
+      );
+      return { ok: false };
+    }
+
+    // ── Credits path ──
     if (method === "credits") {
       try {
         const payRes = await callApiOrFallback(() =>
@@ -170,15 +207,16 @@ export function useReservationActions({
     }
 
     if (!reserveRes.ok) {
-      // FIX: onyesha error halisi kutoka backend kama ipo
       const msg =
         reserveRes.error?.data?.detail ||
         reserveRes.error?.data?.error?.message ||
+        reserveRes.error?.response?.data?.detail ||
         reserveRes.error?.message ||
         t(
           "Imeshindwa kuweka reservation. Jaribu tena.",
           "Failed to create reservation. Please try again.",
         );
+      console.error("[reserve] createReservation failed:", reserveRes.error);
       alert(msg);
       return { ok: false };
     }
@@ -198,8 +236,6 @@ export function useReservationActions({
     }
 
     // ── Free mode fallback: kama method ni "free", jaribu payReservation ──
-    // moja kwa moja kwa paymentReference "free" (baadhi ya backend
-    // zinahitaji hivi ili kukamilisha reservation bure)
     if (method === "free" || fee === 0) {
       try {
         const payFreeRes = await callApiOrFallback(() =>
@@ -233,7 +269,6 @@ export function useReservationActions({
         }
       } catch (err) {
         console.warn("[reserve] free fallback failed:", err);
-        // Endelea na flow ya kawaida chini
       }
     }
 

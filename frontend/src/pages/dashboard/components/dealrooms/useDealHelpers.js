@@ -1,3 +1,14 @@
+// ============================================================
+// useDealHelpers.js
+//
+// FIX:
+//  - ensureTransactionId ina kinga: haitaiti createTransactionAsync
+//    kama deal.status haipo kwenye RESERVABLE_STATUSES. Hii inazuia
+//    POST /api/transactions/ 400 ("Transaction inaweza kuundwa tu
+//    baada ya Deal Room kukubaliana bei.").
+//  - resolveTxId inajaribu dealsApi.detail kwanza kabla ya kuunda.
+//  - Error halisi kutoka backend inaonyeshwa kwenye console.
+// ============================================================
 import { callApiOrFallback } from "./apiHelpers.js";
 import { createTransactionAsync } from "../../../../config/transactionsStore.js";
 import { dealsApi } from "../../../../api/deals.js";
@@ -6,6 +17,16 @@ import {
   updateDeal as updateDealInStore,
 } from "../../../../config/dealsStore.js";
 import { mergeServerDeal } from "./messageHelpers.js";
+
+// Hali ambazo transaction inaweza kuundwa / reservation inaruhusiwa.
+// Backend inakataa kuunda transaction kama deal bado haijakubaliana bei.
+const RESERVABLE_STATUSES = [
+  "accepted",
+  "reserved",
+  "awaiting_final_payment",
+  "payment_proof_submitted",
+  "completed",
+];
 
 export function useDealHelpers({
   deals,
@@ -26,6 +47,7 @@ export function useDealHelpers({
       updateDeal(deal.id, { transactionId: v });
       return v;
     };
+    // 1. Jaribu dealsApi.detail kwanza (bila kuunda)
     try {
       const d = await dealsApi.detail(roomId);
       const t =
@@ -39,6 +61,7 @@ export function useDealHelpers({
     } catch {
       /* noop */
     }
+    // 2. Jaribu paymentProof kama ina transaction id
     try {
       if (typeof dealsApi.paymentProof === "function") {
         const pp = await dealsApi.paymentProof(roomId);
@@ -53,6 +76,18 @@ export function useDealHelpers({
   const ensureTransactionId = async (deal) => {
     let txId = transactionIds[deal.id] || deal.transactionId;
     if (txId) return txId;
+
+    // ── FIX: kinga — usiite createTransactionAsync kama deal bado
+    // haijakubaliana bei. Backend inarudisha 400:
+    // "Transaction inaweza kuundwa tu baada ya Deal Room kukubaliana bei."
+    if (!RESERVABLE_STATUSES.includes(deal.status)) {
+      console.warn(
+        "[ensureTransactionId] deal.status =",
+        deal.status,
+        "— transaction haiwezi kuundwa bado. Kubaliana bei kwanza.",
+      );
+      return null;
+    }
 
     const res = await callApiOrFallback(() =>
       createTransactionAsync(deal.dealRoomId || deal.id),
@@ -88,6 +123,12 @@ export function useDealHelpers({
           /* noop */
         }
       }
+      // Onyesha error halisi kutoka backend kwa debugging
+      console.error("[ensureTransactionId] createTransaction failed:", {
+        status: res.error?.status,
+        data: res.error?.data,
+        message: res.error?.message,
+      });
       return null;
     }
 
