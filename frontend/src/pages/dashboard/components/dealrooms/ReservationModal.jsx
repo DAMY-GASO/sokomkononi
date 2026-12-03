@@ -1,15 +1,39 @@
+// ============================================================
+// ReservationModal.jsx
+// FIX: wakati jukwaa lipo free mode (isFeeDisabled === true),
+//      mtumiaji anaweza kureserve bure bila kutegemea tiers.
+//      Tiers zinatumika tu wakati fees zimewashwa.
+// ============================================================
 import React, { useEffect, useState } from "react";
 import { COLORS, formatTZS } from "../shared";
 import { Loader2, ShieldCheck, X } from "lucide-react";
 import { PAYMENT_METHODS, formatHours } from "./dealStatus.js";
-import { calcReservationFee, useActiveReservationTiers, useReservationSettings } from "../../../../config/feePolicy.js";
+import {
+  calcReservationFee,
+  useActiveReservationTiers,
+  useReservationSettings,
+} from "../../../../config/feePolicy.js";
 import { checkCredit } from "../../../../config/userCreditsStore.js";
-import { cleanCardInput, cleanPhoneInput, isBankMethod, isMobileMoneyMethod } from "./paymentInputHelpers.js";
+import {
+  cleanCardInput,
+  cleanPhoneInput,
+  isBankMethod,
+  isMobileMoneyMethod,
+} from "./paymentInputHelpers.js";
 
 // ============================================================
 // RESERVATION MODAL
 // ============================================================
-export default function ReservationModal({ open, onClose, deal, lang, user, onConfirm }) {
+const FREE_RESERVATION_FALLBACK_HOURS = 48;
+
+export default function ReservationModal({
+  open,
+  onClose,
+  deal,
+  lang,
+  user,
+  onConfirm,
+}) {
   const [step, setStep] = useState("choose");
   const [selectedHours, setSelectedHours] = useState(null);
   const [method, setMethod] = useState(PAYMENT_METHODS[0]);
@@ -32,15 +56,21 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
       setError("");
       return;
     }
-    if (selectedHours == null && tiers.length > 0) {
+    // Wakati fees zimewashwa, chagua tier ya kwanza kama default
+    if (!isFeeDisabled && selectedHours == null && tiers.length > 0) {
       setSelectedHours(tiers[0].hours);
     }
-  }, [open, tiers, selectedHours]);
+  }, [open, tiers, selectedHours, isFeeDisabled]);
 
   const selectedTier = tiers.find((t) => t.hours === selectedHours);
-  const hours = selectedTier?.hours ?? 0;
+  // Free mode: tumia tier iliyochaguliwa au fallback hours
+  const hours = isFeeDisabled
+    ? selectedTier?.hours ?? FREE_RESERVATION_FALLBACK_HOURS
+    : selectedTier?.hours ?? 0;
   const fee = isFeeDisabled ? 0 : calcReservationFee(hours);
-  const validSelection = !!selectedTier;
+
+  // FIX: validSelection inaruhusu free mode hata bila tiers
+  const validSelection = isFeeDisabled ? true : !!selectedTier;
 
   const creditInfo = checkCredit(user?.id, "reservation");
   const hasCredit = creditInfo.hasCredit && !isFeeDisabled;
@@ -52,7 +82,13 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
     if (isFeeDisabled && paymentMode !== "credit") {
       setPaying(true);
       try {
-        await onConfirm({ hours, fee: 0, method: "free", phone: null, cardNumber: null });
+        await onConfirm({
+          hours,
+          fee: 0,
+          method: "free",
+          phone: null,
+          cardNumber: null,
+        });
       } finally {
         setPaying(false);
       }
@@ -63,7 +99,13 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
       setPaying(true);
       setError("");
       try {
-        await onConfirm({ hours, fee: 0, method: "credits", phone: null, cardNumber: null });
+        await onConfirm({
+          hours,
+          fee: 0,
+          method: "credits",
+          phone: null,
+          cardNumber: null,
+        });
       } finally {
         setPaying(false);
       }
@@ -131,9 +173,7 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
               <h3 className="text-sm font-bold text-primary">
                 {t("Hifadhi Mali Hii", "Reserve This Property")}
               </h3>
-              <p className="text-xs text-secondary">
-                Reservation Fee
-              </p>
+              <p className="text-xs text-secondary">Reservation</p>
             </div>
           </div>
           <button
@@ -166,26 +206,44 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
         </div>
 
         <div className="px-5 py-4">
-          {isFeeDisabled && (
-            <p
-              className="text-xs text-center rounded-lg px-3 py-2 mb-3"
-              style={{
-                background: "rgba(47,109,79,0.10)",
-                color: COLORS.green,
-              }}
-            >
-              {t(
-                "Reservation ni BURE kwa sasa.",
-                "Reservation is FREE right now."
-              )}
-            </p>
-          )}
+          {/* ── FREE MODE: onyesha tu ujumbe na hakuna form ya malipo ── */}
+          {isFeeDisabled ? (
+            <>
+              <div
+                className="rounded-xl border p-3 mb-3 text-center"
+                style={{
+                  borderColor: COLORS.sandLine,
+                  background: "rgba(47,109,79,0.06)",
+                }}
+              >
+                <p className="text-xs text-secondary mb-1">
+                  {t("Reservation ni BURE kwa sasa.", "Reservation is FREE right now.")}
+                </p>
+                <p
+                  className="text-lg font-bold"
+                  style={{ color: COLORS.green }}
+                >
+                  {lang === "sw" ? "BURE" : "FREE"}
+                </p>
+                <p className="text-xs text-muted mt-1">
+                  {formatHours(hours, lang)}
+                </p>
+              </div>
 
-          {tiers.length === 0 ? (
+              <p className="text-xs text-secondary text-center leading-relaxed">
+                {t(
+                  "Mali itahifadhiwa kwa ajili yako kwa muda ulioonyeshwa. Muuzaji hawezi kuuza kwa mtu mwingine hadi muda uishe.",
+                  "The property will be held for you for the time shown. The seller can't sell to someone else until the time ends."
+                )}
+              </p>
+            </>
+          ) : tiers.length === 0 ? (
+            // Fees zimewashwa lakini hakuna tiers — hii ni hali ya admin
+            // (haipaswi kutokea kwa mtumiaji wa kawaida)
             <p className="text-sm text-muted text-center py-4">
               {t(
-                "Hakuna tiers za reservation. Wasiliana na Admin.",
-                "No reservation tiers available. Contact Admin."
+                "Huduma ya reservation haipatikani kwa sasa. Tafadhali jaribu baadaye.",
+                "Reservation service is currently unavailable. Please try again later."
               )}
             </p>
           ) : (
@@ -216,14 +274,9 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                     : lang === "sw"
                       ? `Saa ${tier.hours}`
                       : `${tier.hours} hrs`;
-                  const feeLabel = isFeeDisabled
-                    ? lang === "sw"
-                      ? "BURE"
-                      : "FREE"
-                    : formatTZS(tier.fee);
                   return (
                     <option key={tier.id} value={tier.hours}>
-                      {label} — {feeLabel}
+                      {label} — {formatTZS(tier.fee)}
                     </option>
                   );
                 })}
@@ -244,11 +297,7 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                     className="text-lg font-bold"
                     style={{ color: COLORS.green }}
                   >
-                    {isFeeDisabled
-                      ? lang === "sw"
-                        ? "BURE"
-                        : "FREE"
-                      : formatTZS(fee)}
+                    {formatTZS(fee)}
                   </p>
                 </div>
               )}
@@ -260,7 +309,9 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                     className="flex-1 text-xs font-semibold px-3 py-2 rounded-full border"
                     style={{
                       background:
-                        paymentMode === "flat" ? COLORS.night : "rgb(var(--c-card))",
+                        paymentMode === "flat"
+                          ? COLORS.night
+                          : "rgb(var(--c-card))",
                       color:
                         paymentMode === "flat" ? COLORS.sand : COLORS.night,
                       borderColor:
@@ -276,7 +327,9 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                     className="flex-1 text-xs font-semibold px-3 py-2 rounded-full border"
                     style={{
                       background:
-                        paymentMode === "credit" ? COLORS.green : "rgb(var(--c-card))",
+                        paymentMode === "credit"
+                          ? COLORS.green
+                          : "rgb(var(--c-card))",
                       color:
                         paymentMode === "credit" ? "white" : COLORS.night,
                       borderColor:
@@ -293,7 +346,7 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                 </div>
               )}
 
-              {paymentMode === "flat" && !isFeeDisabled && (
+              {paymentMode === "flat" && (
                 <>
                   <label className="text-xs font-semibold text-secondary block mb-1.5">
                     {t("Njia ya Malipo", "Payment Method")}
@@ -372,16 +425,16 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                   )}
                 </>
               )}
-
-              {error && (
-                <p
-                  style={{ color: COLORS.rust }}
-                  className="text-xs text-center mb-2"
-                >
-                  {error}
-                </p>
-              )}
             </>
+          )}
+
+          {error && (
+            <p
+              style={{ color: COLORS.rust }}
+              className="text-xs text-center mb-2"
+            >
+              {error}
+            </p>
           )}
         </div>
 
@@ -399,7 +452,7 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
           </button>
           <button
             onClick={handlePay}
-            disabled={!validSelection || paying || tiers.length === 0}
+            disabled={!validSelection || paying}
             className="flex-1 py-2.5 rounded-lg text-sm font-semibold text-white disabled:opacity-50"
             style={{ background: COLORS.green }}
           >
@@ -408,10 +461,10 @@ export default function ReservationModal({ open, onClose, deal, lang, user, onCo
                 <Loader2 size={14} className="animate-spin" />
                 {t("Inathibitisha...", "Processing...")}
               </span>
-            ) : paymentMode === "credit" || isFeeDisabled ? (
-              paymentMode === "credit"
-                ? t("Tumia Credit", "Use Credit")
-                : t("Weka Reservation", "Place Reservation")
+            ) : isFeeDisabled ? (
+              t("Weka Reservation Bure", "Place Free Reservation")
+            ) : paymentMode === "credit" ? (
+              t("Tumia Credit", "Use Credit")
             ) : (
               t(`Lipa ${formatTZS(fee)}`, `Pay ${formatTZS(fee)}`)
             )}
