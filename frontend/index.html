@@ -6,34 +6,44 @@
     <meta name="theme-color" content="#011957" />
     <meta name="robots" content="index,follow" />
 
-    <!-- ✅ 1. FAVICONS & PRELOADS -->
+    <!-- ✅ 1. FAVICONS -->
     <link rel="icon" type="image/webp" href="/logo.webp" />
     <link rel="apple-touch-icon" href="/logo.webp" />
     <link rel="mask-icon" href="/favicon.webp" color="#011957" />
-    
-    <!-- Preload logo kwa ajili ya LCP (Largest Contentful Paint) -->
-    <link rel="preload" as="image" href="/logo.webp" type="image/webp" fetchpriority="high" />
 
-    <!-- ✅ 2. PRECONNECT & DNS-PREFETCH (Hii inaokoa muda wa kuunganisha) -->
+    <!-- ✅ 2. PRELOAD LCP IMAGE (bahati.webp ndio LCP ya HomePage) -->
+    <!-- Badilisha URL kama LCP yako ni nyingine (mfano banner) -->
+    <link rel="preload" as="image" href="/bahati.webp" type="image/webp" fetchpriority="high" />
+
+    <!-- Preload logo kwa ajili ya header (sio LCP, lakini ni muhimu) -->
+    <link rel="preload" as="image" href="/logo.webp" type="image/webp" fetchpriority="low" />
+
+    <!-- ✅ 3. PRECONNECT & DNS-PREFETCH -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- Kama API yako iko kwenye domain tofauti, ongeza hapa. Mfano: -->
     <!-- <link rel="preconnect" href="https://api.sokomkononi.co.tz" crossorigin /> -->
 
-    <!-- ✅ 3. FONTS (Iliyoboreshwa) -->
-    <!-- Tunatumia display=swap na kuweka subset=latins pekee ili kupunguza ukubwa -->
+    <!-- ✅ 4. FONTS (display=swap + subset=latins) -->
     <link
       href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
+    <!-- Preload fonti muhimu (Open Sans 700 kwa H1) -->
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="https://fonts.gstatic.com/s/opensans/v40/memvYaGs126MiZpBA-UvWbX2vVnXBbObj2OVTS-mu0SC55I.woff2"
+      crossorigin
+    />
 
-    <!-- ✅ 4. SEO META TAGS -->
+    <!-- ✅ 5. SEO META TAGS -->
     <title>SokoMkononi — Soko la Kidijitali la Mali Tanzania</title>
     <meta name="description" content="Soko la kidijitali la kununua na kuuza mali Tanzania — nyumba, viwanja, magari, biashara, na zaidi." />
     <meta name="keywords" content="SokoMkononi, Tanzania, nyumba, viwanja, magari, biashara, marketplace, soko" />
     <link rel="canonical" href="https://sokomkononi.co.tz/" />
 
-    <!-- ✅ 5. OPEN GRAPH & TWITTER -->
+    <!-- ✅ 6. OPEN GRAPH & TWITTER -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SokoMkononi" />
     <meta property="og:title" content="SokoMkononi — Soko la Kidijitali la Mali" />
@@ -48,7 +58,7 @@
     <meta name="twitter:description" content="Nunua na uza mali Tanzania kwa urahisi na usalama." />
     <meta name="twitter:image" content="https://sokomkononi.co.tz/logo.webp" />
 
-    <!-- ✅ 6. JSON-LD SCHEMA -->
+    <!-- ✅ 7. JSON-LD SCHEMA -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -73,7 +83,7 @@
       }
     </script>
 
-    <!-- ✅ 7. THEME INITIALIZER (Script ndogo sana, sio render-blocking) -->
+    <!-- ✅ 8. THEME INITIALIZER -->
     <script>
       (function () {
         try {

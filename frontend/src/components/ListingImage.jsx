@@ -2,17 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { pickVariant } from "../utils/imageVariants.js";
 
 /**
- * ListingImage — picha ya tangazo yenye fremu moja thabiti (kama Facebook
- * Marketplace / AliExpress) lakini isiyoharibu picha zisizo za mraba.
- *
- *  • Picha zilizo karibu na mraba (3:4 → 7:5)  → object-cover (zinajaza fremu)
- *  • Picha ndefu sana / pana sana (screenshot, panorama) → object-contain
- *    juu ya nakala yake iliyofifishwa (blur), hakuna kukatwa wala mapengo meupe
- *  • Skeleton wakati inapakia, na `fallback` ikishindwa/haipo
- *
- * Props: src, alt, ratio (default "aspect-square"), fallback (node), className
+ * ListingImage — picha ya tangazo yenye fremu moja thabiti.
  */
-const COVER_MIN = 0.75; // upana ÷ urefu
+const COVER_MIN = 0.75;
 const COVER_MAX = 1.4;
 
 export default function ListingImage({
@@ -23,9 +15,10 @@ export default function ListingImage({
   fallback = null,
   className = "",
   eager = false,
+  width = 400,
+  height = 400,
 }) {
   const imgRef = useRef(null);
-  // Resolve variant URLs from either a string or an image object.
   const resolved = pickVariant(src, variant);
   const effectiveSrc = resolved.src || (typeof src === "string" ? src : null);
   const [status, setStatus] = useState(effectiveSrc ? "loading" : "error");
@@ -60,8 +53,6 @@ export default function ListingImage({
         <div className="absolute inset-0 animate-pulse bg-sandline/60" aria-hidden="true" />
       )}
 
-      {/* Mandharinyuma iliyofifishwa — kwa picha zisizo za mraba tu.
-          CSS background avoids a second <img> decode pass. */}
       {showImage && fit === "contain" && status === "loaded" && (
         <div
           aria-hidden="true"
@@ -77,6 +68,8 @@ export default function ListingImage({
           srcSet={resolved.srcSet || undefined}
           sizes={resolved.sizes || undefined}
           alt={alt}
+          width={width}
+          height={height}
           loading={eager ? "eager" : "lazy"}
           decoding="async"
           fetchPriority={eager ? "high" : undefined}
