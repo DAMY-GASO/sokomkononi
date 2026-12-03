@@ -13,8 +13,10 @@
 //  FIX: mergeServerDeal sasa inapokea user?.id ili kutafsiri sender
 //     (ujumbe wako mwenyewe usionekane upande wa pili).
 //  FIX: handleIncomingWs inatumia normalizeSender.
+//  FIX: filter deals kwa `side` (buyer/seller) kabla ya kutumia —
+//     ili mtumiaji asione deals za upande wa pili.
 // ============================================================
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { COLORS } from "./shared";
 import DealDetail from "./dealrooms/DealDetail.jsx";
 import DealListItem from "./dealrooms/DealListItem.jsx";
@@ -41,6 +43,42 @@ import { useOfferActions } from "./dealrooms/useOfferActions.js";
 import { usePaymentProofActions } from "./dealrooms/usePaymentProofActions.js";
 import { useReservationActions } from "./dealrooms/useReservationActions.js";
 
+// ============================================================
+// FIX: filter deals kwa side (buyer/seller) kwa userId
+// Inashughulikia field zote zinazowezekana: buyerId/buyer_id,
+// sellerId/seller_id, na pia deal.side kama ipo.
+// ============================================================
+function filterDealsBySide(rawDeals, side, userId) {
+  if (!Array.isArray(rawDeals)) return [];
+  if (userId == null) return rawDeals;
+
+  const uid = String(userId);
+
+  return rawDeals.filter((d) => {
+    if (!d) return false;
+
+    // Kama deal ina `side` ya wazi, itumie kwanza
+    if (d.side === "buyer" || d.side === "seller") {
+      return d.side === side;
+    }
+
+    const buyerId =
+      d.buyerId ?? d.buyer_id ?? d.buyer?.id ?? null;
+    const sellerId =
+      d.sellerId ?? d.seller_id ?? d.seller?.id ?? null;
+
+    if (side === "buyer") {
+      // Onyesha tu kama mimi ni mnunuzi
+      return buyerId != null && String(buyerId) === uid;
+    }
+    if (side === "seller") {
+      // Onyesha tu kama mimi ni muuzaji
+      return sellerId != null && String(sellerId) === uid;
+    }
+    return true;
+  });
+}
+
 export default function DealRooms({
   side = "seller",
   initialDealId = null,
@@ -48,7 +86,7 @@ export default function DealRooms({
   onFinalPaymentConfirmed,
 }) {
   const { user } = useAuth();
-  const deals = useDeals(user?.id, side);
+  const rawDeals = useDeals(user?.id, side);
   const { lang } = useLanguage();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -60,6 +98,12 @@ export default function DealRooms({
   const [offlineMode, setOfflineMode] = useState(false);
   const [successModalOpen, setSuccessModalOpen] = useState(false);
   const [openReserveOnMount, setOpenReserveOnMount] = useState(false);
+
+  // ── FIX: filter deals kwa side ──
+  const deals = useMemo(
+    () => filterDealsBySide(rawDeals, side, user?.id),
+    [rawDeals, side, user?.id],
+  );
 
   // ── WebSocket state ──
   const token = localStorage.getItem("sokomkononi_access");
@@ -81,6 +125,22 @@ export default function DealRooms({
       setMobileShowDetail(true);
     }
   }, [initialDealId]);
+
+  // FIX: kama selectedId haipo kwenye deals baada ya filter, chagua ya kwanza
+  useEffect(() => {
+    if (!deals.length) {
+      if (selectedId != null) {
+        setSelectedId(null);
+        setMobileShowDetail(false);
+      }
+      return;
+    }
+    const exists = deals.some((d) => String(d.id) === String(selectedId));
+    if (!exists) {
+      setSelectedId(deals[0].id);
+      setMobileShowDetail(false);
+    }
+  }, [deals, selectedId]);
 
   useEffect(() => {
     if (actionParam !== "reserve" || !listingIdParam) return;
@@ -438,16 +498,26 @@ export default function DealRooms({
             mobileShowDetail ? "hidden" : "flex"
           } md:flex flex-col w-full md:w-80 shrink-0 border-r px-3 sm:px-4 pb-4 gap-2 overflow-y-auto`}
         >
-          {deals.map((d) => (
-            <DealListItem
-              key={d.id}
-              deal={d}
-              active={d.id === selectedDeal?.id}
-              onSelect={handleSelect}
-              lang={lang}
-              unreadCount={unreadByRoom[d.id] || 0}
-            />
-          ))}
+          {deals.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center px-4 py-8 text-center">
+              <p className="text-muted text-sm">
+                {lang === "sw"
+                  ? "Hakuna deal room bado kwa upande huu."
+                  : "No deal rooms yet on this side."}
+              </p>
+            </div>
+          ) : (
+            deals.map((d) => (
+              <DealListItem
+                key={d.id}
+                deal={d}
+                active={d.id === selectedDeal?.id}
+                onSelect={handleSelect}
+                lang={lang}
+                unreadCount={unreadByRoom[d.id] || 0}
+              />
+            ))
+          )}
         </div>
 
         <div

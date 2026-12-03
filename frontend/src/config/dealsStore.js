@@ -1,5 +1,9 @@
 // ============================================================
 // dealsStore.js — Backend: /api/deals/ + /api/admin/deals/
+// FIX: normalizeDealFromApi inaongeza `side` kwa kila deal
+//      (buyer/seller) kulingana na currentUserId. useDeals
+//      inafilter kwa `role`/`side` ili mtumiaji asione deals
+//      za upande wa pili.
 // ============================================================
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { dealsApi } from "../api/deals.js";
@@ -207,6 +211,17 @@ function _nameOf(...objs) {
 }
 
 // ============================================================
+// MPYA: tambua side ya deal kwa mtumiaji
+// ============================================================
+function resolveSide(buyerId, sellerId, currentUserId) {
+  if (currentUserId == null) return null;
+  const uid = String(currentUserId);
+  if (buyerId != null && String(buyerId) === uid) return "buyer";
+  if (sellerId != null && String(sellerId) === uid) return "seller";
+  return null;
+}
+
+// ============================================================
 // NORMALIZE MESSAGE — kutambua admin, user, na is_hidden
 // ============================================================
 function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
@@ -271,6 +286,9 @@ function normalizeDealFromApi(raw, currentUserId) {
 
   const isBuyer = sameId(buyerId, currentUserId);
   const counterparty = isBuyer ? seller : buyer;
+
+  // MPYA: tambua side ya deal kwa mtumiaji huyu
+  const side = resolveSide(buyerId, sellerId, currentUserId);
 
   let buyerName =
     _nameOf(buyer) || raw.buyer_name || raw.buyer_display_name || "";
@@ -368,6 +386,8 @@ function normalizeDealFromApi(raw, currentUserId) {
     sellerName,
     sellerEmail,
     sellerPhone,
+    // MPYA: side ya deal kwa mtumiaji huyu
+    side,
     status,
     agreedPrice: raw.agreed_price != null ? Number(raw.agreed_price) : null,
     agreedAt: raw.agreed_at,
@@ -632,6 +652,8 @@ export async function fetchDealDetailAsync(dealId) {
       ? {
           ...existing,
           ...deal,
+          // Hifadhi side iliyopo kama mpya haipo
+          side: deal.side || existing.side || null,
           buyerName:  deal.buyerName  || existing.buyerName  || "",
           sellerName: deal.sellerName || existing.sellerName || "",
           listingTitle: deal.listingTitle || existing.listingTitle || "",
@@ -1105,6 +1127,34 @@ export function getDealTranscript(dealId, currentUserId = null, lang = "sw") {
 // ============================================================
 // HOOKS
 // ============================================================
+// FIX: filter deals kwa role (buyer/seller) ili mtumiaji asione
+// deals za upande wa pili. Inatumia `deal.side` iliyoongezwa na
+// normalizeDealFromApi, na inaangalia buyerId/sellerId kama fallback.
+function filterDealsByRole(deals, role, currentUserId) {
+  if (!role) return deals; // hakuna filter kama role haijatolewa
+  if (currentUserId == null) return deals;
+
+  const uid = String(currentUserId);
+
+  return deals.filter((d) => {
+    if (!d) return false;
+
+    // Tumia `side` iliyohesabiwa tayari
+    if (d.side === "buyer" || d.side === "seller") {
+      return d.side === role;
+    }
+
+    // Fallback: angalia buyerId/sellerId moja kwa moja
+    if (role === "buyer") {
+      return d.buyerId != null && String(d.buyerId) === uid;
+    }
+    if (role === "seller") {
+      return d.sellerId != null && String(d.sellerId) === uid;
+    }
+    return true;
+  });
+}
+
 export function useDeals(currentUserId, role = "") {
   const [deals, setDeals] = useState(() => getDeals());
   const liveListings = useListings();
@@ -1122,7 +1172,11 @@ export function useDeals(currentUserId, role = "") {
 
   return useMemo(() => {
     const listings = liveListings || getListings();
-    return deals.map((d) => {
+
+    // FIX: filter kwa role kabla ya kurekebisha listings
+    const filtered = filterDealsByRole(deals, role, currentUserId);
+
+    return filtered.map((d) => {
       const needsPrice = !d.askingPrice || d.askingPrice <= 0;
       const needsMeta = !d.category || !d.location || !d.listingTitle;
       if (!needsPrice && !needsMeta) return d;
@@ -1140,7 +1194,7 @@ export function useDeals(currentUserId, role = "") {
         listingTitle: d.listingTitle || cached.title || "",
       };
     });
-  }, [deals, liveListings]);
+  }, [deals, liveListings, role, currentUserId]);
 }
 
 export function useDeal(id) {
