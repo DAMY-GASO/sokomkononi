@@ -1,6 +1,7 @@
 // ============================================================
 // useMessageActions.js
 // FIX: pokea `user` na ongeza `sender_id` kwenye optimisticMsg
+// FIX: fetchDealDetailAsync inapokea user?.id
 // ============================================================
 import { dealsApi } from "../../../../api/deals.js";
 import {
@@ -27,7 +28,8 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
     const optimisticMsg = {
       id: tempId,
       sender: "me",
-      sender_id: user?.id ?? null, // MPYA
+      sender_id: user?.id ?? null,
+      senderId: user?.id ?? null,
       text,
       imageUrl: file ? URL.createObjectURL(file) : null,
       attachmentFile: file || null,
@@ -44,7 +46,6 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
     await deliverMessage(deal, id, tempId, text, optimisticMsg);
   };
 
-  // Hutuma ujumbe kwa seva na kusasisha hali yake (sending → sent / failed).
   const deliverMessage = async (deal, id, tempId, text, optimisticMsg) => {
     sendingRef.current += 1;
     try {
@@ -62,7 +63,6 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
         const list = prev.messages || [];
         const serverId = res?.id;
         const serverAt = res?.created_at;
-        // Kawaida: badilisha ujumbe wa muda na wa seva
         if (list.some((m) => m.id === tempId)) {
           return {
             ...prev,
@@ -72,7 +72,8 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
                     ...m,
                     id: serverId ?? m.id,
                     sender: "me",
-                    sender_id: user?.id ?? m.sender_id ?? null, // MPYA
+                    sender_id: user?.id ?? m.sender_id ?? null,
+                    senderId: user?.id ?? m.senderId ?? null,
                     at: serverAt || m.at,
                     imageUrl: res?.attachment_url || m.imageUrl || null,
                     attachmentFile: null,
@@ -82,14 +83,12 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
             ),
           };
         }
-        // Polling ilishaleta ujumbe huu — usiurudie
         if (
           serverId != null &&
           list.some((m) => String(m.id) === String(serverId))
         ) {
           return prev;
         }
-        // Polling ilifuta ujumbe wa muda — urudishe wa seva
         return {
           ...prev,
           messages: [
@@ -98,7 +97,8 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
               ...optimisticMsg,
               id: serverId ?? tempId,
               sender: "me",
-              sender_id: user?.id ?? null, // MPYA
+              sender_id: user?.id ?? null,
+              senderId: user?.id ?? null,
               at: serverAt || optimisticMsg.at,
               sendStatus: "sent",
             },
@@ -106,16 +106,14 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
         };
       });
     } catch (err) {
-      // Usiufute — uonyeshwe "Haikutumwa" na kitufe cha Jaribu tena
       updateDeal(id, (prev) => ({
         ...prev,
         messages: (prev.messages || []).map((m) =>
           m.id === tempId ? { ...m, sendStatus: "failed" } : m,
         ),
       }));
-      // Admin amesimamisha room wakati mtumiaji yuko ndani — sasisha UI sasa
       if (err?.data?.code === "DEAL_LOCKED" || err?.code === "DEAL_LOCKED") {
-        fetchDealDetailAsync(deal.dealRoomId || deal.id)
+        fetchDealDetailAsync(deal.dealRoomId || deal.id, user?.id)
           .then((r) => {
             if (r?.ok && r.deal)
               updateDealInStore(id, (prev) =>
@@ -144,8 +142,6 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
     );
     if (!failed) return;
 
-    // Faili la picha halihifadhiwi kwenye localStorage: baada ya refresh
-    // lingetumwa ujumbe bila picha huku likionekana limefanikiwa.
     if (failed.imageUrl && !(failed.attachmentFile instanceof File)) {
       updateDeal(id, (prev) => ({
         ...prev,

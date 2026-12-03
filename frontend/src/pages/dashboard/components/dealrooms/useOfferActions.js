@@ -129,7 +129,7 @@ export function useOfferActions({ deals, lang, updateDeal, user }) {
     const roomId = deal.dealRoomId || deal.id;
     try {
       await reopenDealRoom(roomId);
-      const detail = await fetchDealDetailAsync(roomId);
+      const detail = await fetchDealDetailAsync(roomId, user?.id);
       if (detail?.ok && detail.deal) {
         updateDealInStore(id, detail.deal);
       } else {

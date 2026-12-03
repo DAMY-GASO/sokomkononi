@@ -1,11 +1,15 @@
 // ============================================================
 // DealMessageList.jsx
-// FIX: `mine` inahesabiwa kwa njia tatu:
+//
+// FIX KAMILI: `mine` inahesabiwa kwa njia NNE:
 //   1. m.sender === "me"
 //   2. m.senderId === currentUserId
-//   3. m.sender === deal.side (mf. "buyer" kama mimi ni buyer)
-// Hii inahakikisha ujumbe wako mwenyewe unaonekana upande wa kulia
-// hata kama normalizeMessage haikuweka "me" (mf. user haijapakiwa).
+//   3. m.sender === effectiveSide (buyer/seller)
+//   4. senderId === deal.buyerId/sellerId kulingana na effectiveSide
+//
+// effectiveSide inahesabiwa kutoka deal.side AU kutoka
+// deal.buyerId/sellerId — ili kufanya kazi hata kama deal.side
+// ni null (deals zilizohifadhiwa kabla ya fix).
 // ============================================================
 import React from "react";
 import { COLORS } from "../shared";
@@ -25,11 +29,25 @@ export default function DealMessageList({
   user,
 }) {
   const currentUserId = user?.id ?? null;
-  const dealSide = deal?.side ?? null; // "buyer" | "seller" | null
+
+  // effectiveSide: kutoka deal.side AU kutoka buyerId/sellerId
+  let effectiveSide = deal?.side ?? null;
+  if (!effectiveSide && currentUserId != null) {
+    if (
+      deal?.buyerId != null &&
+      String(deal.buyerId) === String(currentUserId)
+    ) {
+      effectiveSide = "buyer";
+    } else if (
+      deal?.sellerId != null &&
+      String(deal.sellerId) === String(currentUserId)
+    ) {
+      effectiveSide = "seller";
+    }
+  }
 
   return (
     <>
-      {/* Messages */}
       <div
         className="flex-1 overflow-y-auto p-3 sm:p-4 flex flex-col gap-2.5"
         style={{ background: COLORS.sand }}
@@ -40,15 +58,23 @@ export default function DealMessageList({
           const showDaySeparator =
             !!m.at && (!prevMsg || !isSameDay(prevMsg.at, m.at));
 
-          // FIX: hesabu `mine` kwa njia tatu
           const senderId =
             m.sender_id ?? m.senderId ?? m.user_id ?? m.userId ?? null;
+
           const mine =
             m.sender === "me" ||
             (currentUserId != null &&
               senderId != null &&
               String(senderId) === String(currentUserId)) ||
-            (dealSide != null && m.sender === dealSide);
+            (effectiveSide != null && m.sender === effectiveSide) ||
+            (effectiveSide === "buyer" &&
+              deal?.buyerId != null &&
+              senderId != null &&
+              String(senderId) === String(deal.buyerId)) ||
+            (effectiveSide === "seller" &&
+              deal?.sellerId != null &&
+              senderId != null &&
+              String(senderId) === String(deal.sellerId));
 
           const isAdminMessage =
             m.sender === "admin" || m.kind === "ADMIN";
@@ -148,10 +174,8 @@ export default function DealMessageList({
           );
         })}
 
-        {/* Fallback: ofa iliyokubaliwa haipo kwenye orodha — weka mwishoni */}
         {!acceptedAnchorExists && acceptedNotice}
 
-        {/* Typing indicator — chini ya ujumbe wote */}
         <TypingIndicator
           active={!!typing?.is_typing}
           name={typing?.user_name}

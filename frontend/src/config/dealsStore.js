@@ -1,25 +1,31 @@
 // ============================================================
 // dealsStore.js — Backend: /api/deals/ + /api/admin/deals/
-// FIX: normalizeDealFromApi inaongeza `side` kwa kila deal
-//      (buyer/seller) kulingana na currentUserId. useDeals
-//      inafilter kwa `role`/`side` ili mtumiaji asione deals
-//      za upande wa pili.
-// FIX: normalizeMessage inatumia _dealsUserId (global) kama
-//      currentUserId haijapitishwa — ili ujumbe wako mwenyewe
-//      uwekwe "me" hata kabla hydrate kukamilika.
+//
+// FIX KAMILI:
+//  - normalizeMessage: inatumia effectiveUserId = currentUserId
+//    ?? _dealsUserId. Ujumbe wako mwenyewe unawekwa "me" KILA WAKATI
+//    (hata kabla hydrate kukamilika) kwa sababu _dealsUserId
+//    inawekwa mapema na useAuth.
+//  - normalizeDealFromApi: inatumia effectiveUserId kwa side,
+//    isBuyer, na normalizeMessage.
+//  - fetchDealDetailAsync: inapokea currentUserId (parameter ya pili)
+//    na kuweka _dealsUserId. Kama currentUserId haijatolewa,
+//    inatumia _dealsUserId.
+//  - useDeals: inafilter kwa role kabla ya kurudisha.
+//  - filterDealsByRole: inafilter kwa d.side, fallback kwa
+//    buyerId/sellerId.
 // ============================================================
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { dealsApi } from "../api/deals.js";
 import { api } from "../api/client.js";
-import { transactionsApi } from "../api/transactions.js";
 import { getListings, useListings } from "./listingsStore.js";
 import { getUser as getUserById } from "./usersStore.js";
 
 const STORAGE_KEY = "sokomkononi_deals_v1";
 const UPDATE_EVENT = "sokomkononi:deals-updated";
 
-// FIX: _dealsUserId imehamishwa juu ili normalizeMessage/normalizeDealFromApi
-// iweze kuitumia kama fallback wakati currentUserId haijapitishwa.
+// _dealsUserId imehamishwa juu ili normalizeMessage/normalizeDealFromApi
+// iweze kuitumia kama fallback.
 let _dealsUserId = null;
 
 function readFromStorage() {
@@ -41,6 +47,7 @@ function saveDeals(deals) {
 }
 
 const sameId = (a, b) => String(a) === String(b);
+
 const API_TO_FRONTEND_DEAL_STATUS = {
   OPEN: "negotiating",
   PENDING: "negotiating",
@@ -67,16 +74,13 @@ const API_TO_FRONTEND_DEAL_STATUS = {
   EXPIRED: "cancelled",
 };
 
-// Ujumbe ambao bado haujafika kwa seva (unatumwa / umeshindwa) usifutwe
-// na refresh ya seva — la sivyo "Haikutumwa" ingepotea yenyewe.
+// Ujumbe ambao bado haujafika kwa seva usifutwe na refresh.
 function mergeMessages(serverMsgs = [], existingMsgs = []) {
   const isPending = (m) =>
     m.sendStatus === "failed" || m.sendStatus === "sending";
   const pending = existingMsgs.filter(
     (m) => isPending(m) && !serverMsgs.some((s) => sameId(s.id, m.id))
   );
-  // Seva ndiyo chanzo cha ukweli: ujumbe wa ndani usio na sendStatus
-  // (mf. bandia `m_...`) haufai kushinda wa seva.
   return [...serverMsgs, ...pending];
 }
 
@@ -194,7 +198,9 @@ function resolveMeta(raw, listing, listingId) {
           location = location || cached.location || cached.region || "";
           listingTitle = listingTitle || cached.title || cached.name || "";
         }
-      } catch { /* noop */ }
+      } catch {
+        /* noop */
+      }
     }
   }
   return { category, location, listingTitle };
@@ -218,7 +224,7 @@ function _nameOf(...objs) {
 }
 
 // ============================================================
-// MPYA: tambua side ya deal kwa mtumiaji
+// SIDE RESOLUTION
 // ============================================================
 function resolveSide(buyerId, sellerId, currentUserId) {
   if (currentUserId == null) return null;
@@ -229,14 +235,11 @@ function resolveSide(buyerId, sellerId, currentUserId) {
 }
 
 // ============================================================
-// NORMALIZE MESSAGE — kutambua admin, user, na is_hidden
-// FIX: inatumia currentUserId au _dealsUserId (global) ili ujumbe
-//      wako mwenyewe uwekwe "me" hata kabla hydrate kukamilika.
+// NORMALIZE MESSAGE
+// FIX: effectiveUserId = currentUserId ?? _dealsUserId
 // ============================================================
 function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
   const senderId = raw.sender_id ?? raw.senderId ?? raw.sender ?? null;
-
-  // FIX: effectiveUserId — tumia currentUserId au _dealsUserId
   const effectiveUserId = currentUserId ?? _dealsUserId ?? null;
 
   const rawKind = String(raw.kind || "").toUpperCase();
@@ -279,13 +282,12 @@ function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
 }
 
 // ============================================================
-// NORMALIZE — API → frontend shape
-// FIX: inatumia effectiveUserId (currentUserId au _dealsUserId)
+// NORMALIZE DEAL
+// FIX: effectiveUserId = currentUserId ?? _dealsUserId
 // ============================================================
 function normalizeDealFromApi(raw, currentUserId) {
   if (!raw) return null;
 
-  // FIX: effectiveUserId
   const effectiveUserId = currentUserId ?? _dealsUserId ?? null;
 
   const buyer = _asObject(raw.buyer);
@@ -300,8 +302,6 @@ function normalizeDealFromApi(raw, currentUserId) {
 
   const isBuyer = sameId(buyerId, effectiveUserId);
   const counterparty = isBuyer ? seller : buyer;
-
-  // MPYA: tambua side ya deal kwa mtumiaji huyu
   const side = resolveSide(buyerId, sellerId, effectiveUserId);
 
   let buyerName =
@@ -353,14 +353,10 @@ function normalizeDealFromApi(raw, currentUserId) {
     (Array.isArray(listingCached?.photos) && listingCached.photos) ||
     [];
 
-  // ── admin moderation fields ──
   const adminLocked =
-    raw.admin_locked === true ||
-    raw.adminLocked === true;
-  const lockedReason =
-    raw.locked_reason || raw.lockedReason || "";
-  const lockedAt =
-    raw.locked_at || raw.lockedAt || null;
+    raw.admin_locked === true || raw.adminLocked === true;
+  const lockedReason = raw.locked_reason || raw.lockedReason || "";
+  const lockedAt = raw.locked_at || raw.lockedAt || null;
   const lockedByName =
     raw.locked_by_name || raw.lockedByName ||
     (raw.locked_by && typeof raw.locked_by === "object"
@@ -368,8 +364,7 @@ function normalizeDealFromApi(raw, currentUserId) {
       : "") ||
     "";
   const cancelledByAdmin =
-    raw.cancelled_by_admin === true ||
-    raw.cancelledByAdmin === true;
+    raw.cancelled_by_admin === true || raw.cancelledByAdmin === true;
 
   return {
     id: raw.id,
@@ -400,13 +395,11 @@ function normalizeDealFromApi(raw, currentUserId) {
     sellerName,
     sellerEmail,
     sellerPhone,
-    // MPYA: side ya deal kwa mtumiaji huyu
     side,
     status,
     agreedPrice: raw.agreed_price != null ? Number(raw.agreed_price) : null,
     agreedAt: raw.agreed_at,
 
-    // ── Reservation ────────────────────────────────────────
     reservationHours: raw.reservation_hours ?? null,
     reservationFee: Number(raw.reservation_fee) || 0,
     reservationMethod: raw.reservation_method || "",
@@ -414,19 +407,16 @@ function normalizeDealFromApi(raw, currentUserId) {
     reservationExpiresAt:
       raw.reservation_expires_at || raw.reserved_until || null,
 
-    // ── Inspection / decision ──────────────────────────────
     inspectionHours: raw.inspection_hours ?? null,
     inspectionStartedAt: raw.inspection_started_at || null,
     inspectionExpiresAt: raw.inspection_expires_at || null,
     inspectionStatus: raw.inspection_status || null,
-    // ── Admin: transaction / reservation / refund ──────────
     transactionStatus: raw.transaction_status || null,
     reservationId: raw.reservation_id ?? null,
     reservationStatus: raw.reservation_status || null,
     reservationPaymentStatus: raw.reservation_payment_status || null,
     refundableAmount: Number(raw.refundable_amount) || 0,
     refunds: Array.isArray(raw.refunds) ? raw.refunds : [],
-    // ── Hali ya malipo ya nje ya mfumo ──
     paymentState: raw.payment_state
       ? {
           awaiting: raw.payment_state.awaiting || "none",
@@ -448,10 +438,8 @@ function normalizeDealFromApi(raw, currentUserId) {
     buyerDecision: raw.buyer_decision || null,
     buyerDecisionNote: raw.buyer_decision_note || "",
 
-    // ── Contact visibility ─────────────────────────────────
     canSeeContact: !!raw.can_see_contact,
 
-    // ── Payment proof ──────────────────────────────────────
     paymentProof: raw.payment_proof
       ? {
           method: raw.payment_proof.method || "",
@@ -469,15 +457,11 @@ function normalizeDealFromApi(raw, currentUserId) {
       : null,
     finalPaymentReference: raw.final_payment_reference || "",
 
-    // ── Cancel note ────────────────────────────────────────
     cancelNote: raw.cancellation_reason || raw.cancel_note || "",
 
-    // ── Money ──────────────────────────────────────────────
-    commission:
-      raw.commission != null ? Number(raw.commission) : null,
+    commission: raw.commission != null ? Number(raw.commission) : null,
     currency: raw.currency || "TZS",
 
-    // ── admin moderation ─────────────────────────────────
     adminLocked,
     lockedReason,
     lockedAt,
@@ -487,7 +471,6 @@ function normalizeDealFromApi(raw, currentUserId) {
     locked_reason: lockedReason,
     cancelled_by_admin: cancelledByAdmin,
 
-    // ── Timestamps ─────────────────────────────────────────
     createdAt: raw.created_at || raw.createdAt || null,
     updatedAt: raw.updated_at || raw.updatedAt || null,
     completedAt: raw.completed_at || raw.confirmed_at || null,
@@ -530,9 +513,7 @@ function normalizeDealFromApi(raw, currentUserId) {
 // HYDRATE FROM API
 // ============================================================
 async function _hydrateDealsImpl(currentUserId, role = "") {
-  // FIX: weka _dealsUserId kama currentUserId imetolewa
   if (currentUserId != null) _dealsUserId = currentUserId;
-  // Mgeni (hajaingia): usiite /api/deals/ — ingerudisha 401 kila ukurasa.
   if (_dealsUserId == null) {
     return { source: "skipped", count: getDeals().length };
   }
@@ -545,11 +526,7 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
     const normalized = rawList
       .map((raw) => normalizeDealFromApi(raw, _dealsUserId))
       .filter(Boolean);
-    // Orodha (list endpoint) haina `messages` — usifute ujumbe zilizopakiwa
-    // na detail. Chukua metadata mpya kutoka orodha, weka messages zilizopo.
-    const existingById = new Map(
-      getDeals().map((d) => [String(d.id), d])
-    );
+    const existingById = new Map(getDeals().map((d) => [String(d.id), d]));
     const merged = normalized.map((d) => {
       const old = existingById.get(String(d.id));
       if (!old) return d;
@@ -589,14 +566,21 @@ export function resetDealsUserCache() {
 let _inflight_hydrateDealsFromApi = null;
 export function hydrateDealsFromApi(...args) {
   if (_inflight_hydrateDealsFromApi) return _inflight_hydrateDealsFromApi;
-  _inflight_hydrateDealsFromApi = _hydrateDealsImpl(...args).finally(() => { _inflight_hydrateDealsFromApi = null; });
+  _inflight_hydrateDealsFromApi = _hydrateDealsImpl(...args).finally(() => {
+    _inflight_hydrateDealsFromApi = null;
+  });
   return _inflight_hydrateDealsFromApi;
 }
 
 // ============================================================
-// ADMIN — paginated list
+// ADMIN
 // ============================================================
-export async function fetchAdminDealsAsync({ page = 1, pageSize = 20, status = "", search = "" } = {}) {
+export async function fetchAdminDealsAsync({
+  page = 1,
+  pageSize = 20,
+  status = "",
+  search = "",
+} = {}) {
   try {
     const params = { page, page_size: pageSize };
     if (status) params.status = status;
@@ -619,7 +603,6 @@ export async function fetchAdminDealsAsync({ page = 1, pageSize = 20, status = "
   }
 }
 
-
 export async function fetchAdminDealDetailAsync(dealId) {
   if (!dealId) return { ok: false, error: new Error("dealId is required") };
   try {
@@ -630,7 +613,11 @@ export async function fetchAdminDealDetailAsync(dealId) {
     const current = getDeals();
     const existing = current.find((d) => sameId(d.id, dealId));
     const merged = existing ? { ...existing, ...deal } : deal;
-    saveDeals(existing ? current.map((d) => (sameId(d.id, dealId) ? merged : d)) : [deal, ...current]);
+    saveDeals(
+      existing
+        ? current.map((d) => (sameId(d.id, dealId) ? merged : d))
+        : [deal, ...current]
+    );
 
     return { ok: true, deal: merged };
   } catch (err) {
@@ -638,8 +625,13 @@ export async function fetchAdminDealDetailAsync(dealId) {
   }
 }
 
-export async function fetchDealDetailAsync(dealId) {
+// ============================================================
+// FETCH DEAL DETAIL
+// FIX: inapokea currentUserId (parameter ya pili)
+// ============================================================
+export async function fetchDealDetailAsync(dealId, currentUserId = null) {
   if (!dealId) return { ok: false, error: new Error("dealId is required") };
+  if (currentUserId != null) _dealsUserId = currentUserId;
   try {
     const raw = await dealsApi.detail(dealId);
     const deal = normalizeDealFromApi(raw, _dealsUserId);
@@ -672,13 +664,12 @@ export async function fetchDealDetailAsync(dealId) {
       ? {
           ...existing,
           ...deal,
-          // Hifadhi side iliyopo kama mpya haipo
           side: deal.side || existing.side || null,
-          buyerName:  deal.buyerName  || existing.buyerName  || "",
+          buyerName: deal.buyerName || existing.buyerName || "",
           sellerName: deal.sellerName || existing.sellerName || "",
           listingTitle: deal.listingTitle || existing.listingTitle || "",
-          category:   deal.category   || existing.category   || null,
-          location:   deal.location   || existing.location   || "",
+          category: deal.category || existing.category || null,
+          location: deal.location || existing.location || "",
           askingPrice: deal.askingPrice || existing.askingPrice || 0,
           currentOffer: deal.currentOffer || existing.currentOffer || 0,
           messages: mergeMessages(deal.messages, existing.messages),
@@ -716,7 +707,9 @@ export async function getOrCreateDealAsync({
     ) {
       return {
         ok: false,
-        error: new Error("Huwezi kuanzisha deal kwenye tangazo lako mwenyewe."),
+        error: new Error(
+          "Huwezi kuanzisha deal kwenye tangazo lako mwenyewe."
+        ),
       };
     }
   } catch {
@@ -787,6 +780,7 @@ export async function sendOfferAsync(
     }
   }
 
+  const effectiveUserId = currentUserId ?? _dealsUserId ?? null;
   const tempMsgId = `temp_${Date.now()}`;
   const optimisticDeal = {
     ...deal,
@@ -796,7 +790,8 @@ export async function sendOfferAsync(
       {
         id: tempMsgId,
         sender: "me",
-        senderId: currentUserId ?? _dealsUserId ?? null,
+        senderId: effectiveUserId,
+        sender_id: effectiveUserId,
         text: message,
         kind: "USER",
         isHidden: false,
@@ -821,7 +816,8 @@ export async function sendOfferAsync(
       const realMsg = {
         id: raw.id,
         sender: "me",
-        senderId: currentUserId ?? _dealsUserId ?? null,
+        senderId: effectiveUserId,
+        sender_id: effectiveUserId,
         text: raw.message || message,
         kind: "USER",
         isHidden: false,
@@ -853,7 +849,11 @@ export async function sendOfferAsync(
 // ============================================================
 // ACCEPT OFFER
 // ============================================================
-export async function acceptOfferAsync(dealId, offerId, currentUserId = null) {
+export async function acceptOfferAsync(
+  dealId,
+  offerId,
+  currentUserId = null
+) {
   const previous = getDeals();
   const deal = previous.find((d) => sameId(d.id, dealId));
   if (!deal) return { ok: false, error: new Error("Deal haipo") };
@@ -980,8 +980,7 @@ export async function adminLockDealAsync(dealId, reason) {
       lockedReason: raw?.locked_reason || raw?.lockedReason || "",
       locked_reason: raw?.locked_reason || "",
       lockedAt: raw?.locked_at || raw?.lockedAt || new Date().toISOString(),
-      lockedByName:
-        raw?.locked_by_name || raw?.lockedByName || "Admin",
+      lockedByName: raw?.locked_by_name || raw?.lockedByName || "Admin",
     };
     updateDeal(dealId, patch);
     return { ok: true, deal: patch };
@@ -1022,8 +1021,7 @@ export async function adminCancelDealAsync(dealId, reason) {
       status: "cancelled",
       cancelledByAdmin:
         raw?.cancelled_by_admin === true || raw?.cancelledByAdmin === true,
-      cancelled_by_admin:
-        raw?.cancelled_by_admin === true,
+      cancelled_by_admin: raw?.cancelled_by_admin === true,
     };
     updateDeal(dealId, patch);
     await fetchAdminDealDetailAsync(dealId);
@@ -1141,23 +1139,16 @@ export function getDealTranscript(dealId, currentUserId = null, lang = "sw") {
 // ============================================================
 // HOOKS
 // ============================================================
-// FIX: filter deals kwa role (buyer/seller) ili mtumiaji asione
-// deals za upande wa pili.
 function filterDealsByRole(deals, role, currentUserId) {
   if (!role) return deals;
   if (currentUserId == null) return deals;
-
   const uid = String(currentUserId);
 
   return deals.filter((d) => {
     if (!d) return false;
-
-    // Tumia `side` iliyohesabiwa tayari
     if (d.side === "buyer" || d.side === "seller") {
       return d.side === role;
     }
-
-    // Fallback: angalia buyerId/sellerId moja kwa moja
     if (role === "buyer") {
       return d.buyerId != null && String(d.buyerId) === uid;
     }
@@ -1185,10 +1176,7 @@ export function useDeals(currentUserId, role = "") {
 
   return useMemo(() => {
     const listings = liveListings || getListings();
-
-    // FIX: filter kwa role kabla ya kurekebisha listings
     const filtered = filterDealsByRole(deals, role, currentUserId);
-
     return filtered.map((d) => {
       const needsPrice = !d.askingPrice || d.askingPrice <= 0;
       const needsMeta = !d.category || !d.location || !d.listingTitle;
