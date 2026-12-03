@@ -353,9 +353,7 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75" style={{ background: HERO_ACCENT }} />
                 <span className="relative inline-flex h-1.5 w-1.5 rounded-full" style={{ background: HERO_ACCENT }} />
               </span>
-              <span className="text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: HERO_TEXT }}>
-                {t("Soko la Mali Tanzania", "Property Marketplace")}
-              </span>
+             
             </span>
 
             <h1
