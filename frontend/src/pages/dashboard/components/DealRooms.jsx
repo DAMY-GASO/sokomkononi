@@ -15,6 +15,9 @@
 //  FIX: handleIncomingWs inatumia normalizeSender.
 //  FIX: filter deals kwa `side` (buyer/seller) kabla ya kutumia —
 //     ili mtumiaji asione deals za upande wa pili.
+//  FIX: KILA wito wa fetchDealDetailAsync unapitisha user?.id ili
+//     _dealsUserId iwekwe na normalizeDealFromApi ihesabu side
+//     na normalizeMessage iweke "me" kwa ujumbe wako mwenyewe.
 // ============================================================
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { COLORS } from "./shared";
@@ -62,10 +65,8 @@ function filterDealsBySide(rawDeals, side, userId) {
       return d.side === side;
     }
 
-    const buyerId =
-      d.buyerId ?? d.buyer_id ?? d.buyer?.id ?? null;
-    const sellerId =
-      d.sellerId ?? d.seller_id ?? d.seller?.id ?? null;
+    const buyerId = d.buyerId ?? d.buyer_id ?? d.buyer?.id ?? null;
+    const sellerId = d.sellerId ?? d.seller_id ?? d.seller?.id ?? null;
 
     if (side === "buyer") {
       // Onyesha tu kama mimi ni mnunuzi
@@ -171,6 +172,7 @@ export default function DealRooms({
   const [detailError, setDetailError] = useState({});
   const sendingRef = useRef(0);
 
+  // ── FIX: fetchDealDetailAsync inapokea user?.id ili _dealsUserId iwekwe ──
   useEffect(() => {
     if (!selectedDeal?.id) return;
     const lastFetch = detailFetchedAt[selectedDeal.id];
@@ -182,7 +184,7 @@ export default function DealRooms({
       [selectedDeal.id]: Date.now(),
     }));
 
-    fetchDealDetailAsync(selectedDeal.dealRoomId || selectedDeal.id)
+    fetchDealDetailAsync(selectedDeal.dealRoomId || selectedDeal.id, user?.id)
       .then((res) => {
         if (res?.ok && res.deal) {
           updateDealInStore(selectedDeal.id, (prev) =>
@@ -217,7 +219,7 @@ export default function DealRooms({
     const tries = emptyRetryRef.current[id] || 0;
     if (tries >= 3) return;
     emptyRetryRef.current[id] = tries + 1;
-    fetchDealDetailAsync(selectedDeal.dealRoomId || id)
+    fetchDealDetailAsync(selectedDeal.dealRoomId || id, user?.id)
       .then((res) => {
         if (res?.ok && res.deal) {
           updateDealInStore(id, (prev) =>
@@ -319,8 +321,9 @@ export default function DealRooms({
       }
 
       // ── deal_update — fetch kamili ──
+      // FIX: fetchDealDetailAsync inapokea user?.id
       if (data.type === "deal_update") {
-        fetchDealDetailAsync(roomId)
+        fetchDealDetailAsync(roomId, user?.id)
           .then((res) => {
             if (res?.ok && res.deal && sendingRef.current === 0) {
               updateDealInStore(dealId, (prev) =>
