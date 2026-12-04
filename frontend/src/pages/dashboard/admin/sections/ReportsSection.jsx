@@ -412,12 +412,19 @@ export default function ReportsSection() {
       paused: t("Imesimamishwa", "Paused"), expired: t("Imeisha Muda", "Expired"),
     };
 
-    if (apiReports?.listingsBreakdown) {
-      return Object.entries(apiReports.listingsBreakdown)
+    // ✅ API data (kutoka reportsStore buildFromApi — listingsBreakdown)
+    const apiBreakdown = apiReports?.listingsBreakdown;
+    const apiHasBreakdown =
+      apiBreakdown &&
+      typeof apiBreakdown === "object" &&
+      Object.keys(apiBreakdown).length > 0;
+
+    if (apiHasBreakdown) {
+      return Object.entries(apiBreakdown)
         .map(([key, count]) => ({
           label: labels[key] || key,
-          value: count,
-          display: count.toLocaleString("en-US"),
+          value: Number(count) || 0,
+          display: (Number(count) || 0).toLocaleString("en-US"),
           color: LISTING_STATUS_COLORS[key] || CHART.slateLight,
         }))
         .filter((d) => d.value > 0);
@@ -445,12 +452,19 @@ export default function ReportsSection() {
       completed: t("Imekamilika","Completed"), disputed: t("Mgogoro","Disputed"), cancelled: t("Imeghairiwa","Cancelled"),
     };
 
-    if (apiReports?.dealsBreakdown) {
-      return Object.entries(apiReports.dealsBreakdown)
+    // ✅ API data (kutoka reportsStore buildFromApi — dealsBreakdown)
+    const apiBreakdown = apiReports?.dealsBreakdown;
+    const apiHasBreakdown =
+      apiBreakdown &&
+      typeof apiBreakdown === "object" &&
+      Object.keys(apiBreakdown).length > 0;
+
+    if (apiHasBreakdown) {
+      return Object.entries(apiBreakdown)
         .map(([key, count]) => ({
           label: labels[key] || key,
-          value: count,
-          display: count.toLocaleString("en-US"),
+          value: Number(count) || 0,
+          display: (Number(count) || 0).toLocaleString("en-US"),
           color: DEAL_STATUS_COLORS[key] || CHART.slateLight,
         }))
         .filter((d) => d.value > 0);
@@ -522,15 +536,29 @@ export default function ReportsSection() {
     const pickList = (api, local) =>
       Array.isArray(api) && api.length > 0 ? api : local;
 
-    const apiStatus = apiReports.dealsByStatus || {};
     const byStatus = (st) => deals.filter((d) => d.status === st).length;
 
-    const dealsByStatus = Object.values(apiStatus).some((v) => num(v) > 0)
+    // ✅ Tumia dealsBreakdown kutoka API (normalized) ikiwa ipo
+    const apiStatus = apiReports?.dealsBreakdown || {};
+    const apiHasDealsStatus =
+      apiStatus &&
+      typeof apiStatus === "object" &&
+      Object.keys(apiStatus).length > 0;
+
+    const dealsByStatus = apiHasDealsStatus
       ? apiStatus
       : {
-          negotiating: byStatus("negotiating"), accepted: byStatus("accepted"),
-          reserved: byStatus("reserved"), completed: byStatus("completed"), cancelled: byStatus("cancelled"),
+          negotiating: byStatus("negotiating"),
+          offer_sent: byStatus("offer_sent"),
+          accepted: byStatus("accepted"),
+          reserved: byStatus("reserved"),
+          awaiting_final_payment: byStatus("awaiting_final_payment"),
+          payment_proof_submitted: byStatus("payment_proof_submitted"),
+          completed: byStatus("completed"),
+          disputed: byStatus("disputed"),
+          cancelled: byStatus("cancelled"),
         };
+
     const totalDeals = pick(apiReports.totalDeals, deals.length);
     const completedDeals = pick(apiReports.completedDeals, byStatus("completed"));
 
@@ -620,12 +648,21 @@ export default function ReportsSection() {
 
   // Deals Status as Percentages
   const dealsStatusData = useMemo(() => {
-    const keys = ["negotiating", "accepted", "reserved", "completed", "cancelled"];
+    // ✅ Tumia keys zote 9 (sio 5) ili chart ionyeshe hali halisi
+    const keys = [
+      "negotiating", "offer_sent", "accepted", "reserved",
+      "awaiting_final_payment", "payment_proof_submitted",
+      "completed", "disputed", "cancelled",
+    ];
     const labels = {
       negotiating: t("Inajadiliwa", "Negotiating"),
+      offer_sent: t("Ofa Imetumwa", "Offer Sent"),
       accepted: t("Imekubaliwa", "Accepted"),
       reserved: t("Imehifadhiwa", "Reserved"),
+      awaiting_final_payment: t("Malipo ya Mwisho", "Final Payment"),
+      payment_proof_submitted: t("Uthibitisho", "Proof Sent"),
       completed: t("Imekamilika", "Completed"),
+      disputed: t("Mgogoro", "Disputed"),
       cancelled: t("Imeghairiwa", "Cancelled"),
     };
 

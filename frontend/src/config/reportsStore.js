@@ -20,15 +20,22 @@ const EMPTY = {
   usersGrowth: [],
   listingsGrowth: [],
   revenueByMonth: [],
-  revenueByDay: [], // MPYA
+  revenueByDay: [],
+  usersBreakdown: { sellers: 0, buyers: 0, both: 0, neither: 0, admins: 0 },
+  listingsBreakdown: {},
+  dealsBreakdown: {},
   dealsByStatus: {
     negotiating: 0,
+    offer_sent: 0,
     accepted: 0,
     reserved: 0,
+    awaiting_final_payment: 0,
+    payment_proof_submitted: 0,
     completed: 0,
     disputed: 0,
     cancelled: 0,
   },
+  revenueByStream: {},
   topSellers: [],
   mostViewedListings: [],
   topCategories: [],
@@ -66,10 +73,97 @@ function pickArr(obj, ...keys) {
   return [];
 }
 
+// ── API → Frontend deal status mapping ──────────────────────
+const API_TO_FRONTEND_DEAL_STATUS = {
+  OPEN: "negotiating",
+  PENDING: "negotiating",
+  NEW: "negotiating",
+  NEGOTIATING: "negotiating",
+  OFFER_SENT: "offer_sent",
+  ACCEPTED: "accepted",
+  DECLINED: "declined",
+  REJECTED: "declined",
+  RESERVED: "reserved",
+  RESERVATION_PAID: "reserved",
+  RESERVATION_PENDING: "reserved",
+  RESERVATION_CONFIRMED: "reserved",
+  INSPECTION: "inspecting",
+  INSPECTING: "inspecting",
+  READY_FOR_FINAL_PAYMENT: "awaiting_final_payment",
+  AWAITING_FINAL_PAYMENT: "awaiting_final_payment",
+  PAYMENT_PROOF_SUBMITTED: "payment_proof_submitted",
+  FINAL_PAYMENT_SUBMITTED: "payment_proof_submitted",
+  COMPLETED: "completed",
+  DONE: "completed",
+  CANCELLED: "cancelled",
+  CANCELED: "cancelled",
+  EXPIRED: "cancelled",
+  DISPUTED: "disputed",
+};
+
+// ── Normalize breakdown keys (uppercase API → lowercase FE) ─
+function normalizeBreakdown(rawObj, mapper = null) {
+  const out = {};
+  if (!rawObj || typeof rawObj !== "object") return out;
+  Object.entries(rawObj).forEach(([key, count]) => {
+    const upper = String(key).toUpperCase();
+    const feKey = mapper ? mapper[upper] || String(key).toLowerCase() : String(key).toLowerCase();
+    out[feKey] = (out[feKey] || 0) + (Number(count) || 0);
+  });
+  return out;
+}
+
 // ── Normalize camelCase kutoka backend ──────────────────────
 function buildFromApi(raw) {
   const src = raw || {};
   const overview = src.overview || src.summary || src;
+
+  // ✅ DEALS BREAKDOWN: backend inarudisha "dealsBreakdown" (UPPERCASE keys)
+  const rawDealsBreakdown =
+    src.dealsBreakdown ||
+    src.deals_breakdown ||
+    src.dealsByStatus ||
+    src.deals_by_status ||
+    {};
+  const dealsBreakdown = normalizeBreakdown(
+    rawDealsBreakdown,
+    API_TO_FRONTEND_DEAL_STATUS,
+  );
+
+  // ✅ LISTINGS BREAKDOWN: backend inarudisha "listingsBreakdown"
+  const rawListingsBreakdown =
+    src.listingsBreakdown || src.listings_breakdown || {};
+  const listingsBreakdown = normalizeBreakdown(rawListingsBreakdown);
+
+  // ✅ USERS BREAKDOWN: backend inarudisha "usersBreakdown"
+  const rawUsersBreakdown = src.usersBreakdown || src.users_breakdown || {};
+  const usersBreakdown = {
+    sellers: Number(rawUsersBreakdown.sellers) || 0,
+    buyers: Number(rawUsersBreakdown.buyers) || 0,
+    both: Number(rawUsersBreakdown.both) || 0,
+    neither: Number(rawUsersBreakdown.neither) || 0,
+    admins: Number(rawUsersBreakdown.admins) || 0,
+  };
+
+  // ✅ REVENUE BY STREAM
+  const rawRevenueByStream = src.revenueByStream || src.revenue_by_stream || {};
+  const revenueByStream = {};
+  Object.entries(rawRevenueByStream).forEach(([key, val]) => {
+    revenueByStream[key] = Number(val) || 0;
+  });
+
+  // ✅ DEALS BY STATUS — subset ya dealsBreakdown (backward compat)
+  const dealsByStatus = {
+    negotiating: dealsBreakdown.negotiating || 0,
+    offer_sent: dealsBreakdown.offer_sent || 0,
+    accepted: dealsBreakdown.accepted || 0,
+    reserved: dealsBreakdown.reserved || 0,
+    awaiting_final_payment: dealsBreakdown.awaiting_final_payment || 0,
+    payment_proof_submitted: dealsBreakdown.payment_proof_submitted || 0,
+    completed: dealsBreakdown.completed || 0,
+    disputed: dealsBreakdown.disputed || 0,
+    cancelled: dealsBreakdown.cancelled || 0,
+  };
 
   return {
     totalUsers: pickNum(overview, "totalUsers", "total_users", "users"),
@@ -103,21 +197,17 @@ function buildFromApi(raw) {
       total: Number(d.total ?? d.revenue) || 0,
     })),
 
-    // MPYA: revenueByDay
     revenueByDay: pickArr(src, "revenueByDay", "revenue_by_day").map((d) => ({
       date: d.date || d.day || d.label,
       label: d.label || d.date || d.day || "",
       total: Number(d.total ?? d.revenue) || 0,
     })),
 
-    dealsByStatus: {
-      negotiating: pickNum(src.dealsByStatus || src.deals_by_status, "negotiating"),
-      accepted: pickNum(src.dealsByStatus || src.deals_by_status, "accepted"),
-      reserved: pickNum(src.dealsByStatus || src.deals_by_status, "reserved"),
-      completed: pickNum(src.dealsByStatus || src.deals_by_status, "completed"),
-      disputed: pickNum(src.dealsByStatus || src.deals_by_status, "disputed"),
-      cancelled: pickNum(src.dealsByStatus || src.deals_by_status, "cancelled"),
-    },
+    usersBreakdown,
+    listingsBreakdown,
+    dealsBreakdown,
+    dealsByStatus,
+    revenueByStream,
 
     topSellers: pickArr(src, "topSellers", "top_sellers").map((s) => ({
       name: s.name || s.seller_name || "—",
@@ -152,7 +242,11 @@ function buildFromApi(raw) {
 export async function hydrateReportsFromApi() {
   try {
     const raw = await api.get("/finance/reports/");
-    console.info("[reportsStore] /finance/reports/ keys:", Object.keys(raw || {}), raw);
+    console.info(
+      "[reportsStore] /finance/reports/ keys:",
+      Object.keys(raw || {}),
+      raw,
+    );
     const data = buildFromApi(raw);
     write(data);
     return { ok: true, data };
@@ -160,7 +254,7 @@ export async function hydrateReportsFromApi() {
     console.warn(
       "[reportsStore] /finance/reports/ failed:",
       err?.status,
-      err?.message
+      err?.message,
     );
     return { ok: false, error: err };
   }
