@@ -686,71 +686,89 @@ export default function AdminDashboard() {
                 </>
               )}
             </div>
-            <div className="relative ml-1">
-              <button
-                onClick={() => setProfileMenuOpen((v) => !v)}
-                className="rounded-full focus:outline-none focus:ring-2 focus:ring-gold/40"
-                aria-label={lang === "sw" ? "Menyu ya wasifu" : "Profile menu"}
-              >
-                <Avatar user={user} />
-              </button>
-              {profileMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setProfileMenuOpen(false)}
-                  />
-                  <div className="absolute right-0 z-50 mt-2 w-64 max-w-[85vw] overflow-hidden rounded-xl border border-white/10 bg-night-soft shadow-xl">
-                    <div className="px-4 py-3 border-b border-white/10 flex items-center gap-3">
-                      <Avatar user={user} size="lg" />
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {user?.name || "Admin"}
-                        </p>
-                        <p className="text-xs text-white/55 truncate">
-                          {user?.email}
-                        </p>
-                      </div>
-                    </div>
+           <div className="relative ml-1">
+  <button
+    onClick={() => setProfileMenuOpen((v) => !v)}
+    className="rounded-full focus:outline-none focus:ring-2 focus:ring-gold/40"
+    aria-label={lang === "sw" ? "Menyu ya wasifu" : "Profile menu"}
+  >
+    <Avatar user={user} />
+  </button>
+  {profileMenuOpen && (
+    <>
+      <div
+        className="fixed inset-0 z-40"
+        onClick={() => setProfileMenuOpen(false)}
+      />
+      <div
+        className="absolute right-0 z-50 mt-2 w-64 max-w-[85vw] overflow-hidden rounded-xl border border-white/10 shadow-xl"
+        style={{ background: COLORS.nightSoft || "#141F35" }}
+      >
+        <div className="px-4 py-3 border-b border-white/10 flex items-center gap-3">
+          <Avatar user={user} size="lg" />
+          <div className="min-w-0">
+            <p
+              className="text-sm font-semibold truncate"
+              style={{ color: "#FFFFFF" }}
+            >
+              {user?.name || "Admin"}
+            </p>
+            <p
+              className="text-xs truncate"
+              style={{ color: "rgba(255,255,255,0.55)" }}
+            >
+              {user?.email}
+            </p>
+          </div>
+        </div>
 
-                    <button
-                      onClick={() => {
-                        navigate(STATE_TO_URL.profile);
-                        setProfileMenuOpen(false);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-white/85 hover:bg-white/[0.06] hover:text-white transition-colors text-left"
-                    >
-                      <UserIcon size={16} className="text-white/55" />
-                      {lang === "sw" ? "Wasifu" : "Profile"}
-                    </button>
+        <button
+          onClick={() => {
+            navigate(STATE_TO_URL.profile);
+            setProfileMenuOpen(false);
+          }}
+          className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors text-left hover:bg-white/[0.06]"
+          style={{ color: "rgba(255,255,255,0.85)" }}
+        >
+          <UserIcon
+            size={16}
+            style={{ color: "rgba(255,255,255,0.55)" }}
+          />
+          {lang === "sw" ? "Wasifu" : "Profile"}
+        </button>
 
-                    <button
-                      onClick={() => {
-                        navigate(STATE_TO_URL.system);
-                        setProfileMenuOpen(false);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-white/85 hover:bg-white/[0.06] hover:text-white transition-colors text-left"
-                    >
-                      <Settings size={16} className="text-white/55" />
-                      {lang === "sw" ? "Mipangilio" : "Settings"}
-                    </button>
+        <button
+          onClick={() => {
+            navigate(STATE_TO_URL.system);
+            setProfileMenuOpen(false);
+          }}
+          className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors text-left hover:bg-white/[0.06]"
+          style={{ color: "rgba(255,255,255,0.85)" }}
+        >
+          <Settings
+            size={16}
+            style={{ color: "rgba(255,255,255,0.55)" }}
+          />
+          {lang === "sw" ? "Mipangilio" : "Settings"}
+        </button>
 
-                    <div className="border-t border-white/10" />
+        <div className="border-t border-white/10" />
 
-                    <button
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        handleLogout();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#FF8A65] hover:bg-rust/20 transition-colors text-left"
-                    >
-                      <LogOut size={16} />
-                      {lang === "sw" ? "Toka" : "Logout"}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+        <button
+          onClick={() => {
+            setProfileMenuOpen(false);
+            handleLogout();
+          }}
+          className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm hover:bg-rust/20 transition-colors text-left"
+          style={{ color: "#FF8A65" }}
+        >
+          <LogOut size={16} />
+          {lang === "sw" ? "Toka" : "Logout"}
+        </button>
+      </div>
+    </>
+  )}
+</div>
           </div>
         </div>
       </header>
