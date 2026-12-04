@@ -1,6 +1,7 @@
 // ============================================================
 // EditableNumber.jsx — Inline-edit numeric value (revert on failure)
 // Comma formatting kila baada ya tarakimu 3, cursor inabaki mahali.
+// Display mode inatumia "en-US" ili comma ionekane kila mahali.
 // ============================================================
 import React, { useState, useEffect, useRef } from "react";
 import { Check, X, Pencil, Loader2, AlertTriangle } from "lucide-react";
@@ -106,7 +107,8 @@ export default function EditableNumber({ value, onSave, min = 1, max = 8760, suf
         disabled={disabled}
         className="group flex items-center gap-1.5 text-sm font-semibold text-primary hover:text-gold-ink transition-colors disabled:opacity-50"
       >
-        <span>{Number(value ?? 0).toLocaleString()}{suffix ? ` ${suffix}` : ""}</span>
+        {/* FIX: "en-US" ili comma ionekane kila mahali */}
+        <span>{Number(value ?? 0).toLocaleString("en-US")}{suffix ? ` ${suffix}` : ""}</span>
         <Pencil size={12} className="opacity-0 group-hover:opacity-100 transition-opacity" />
       </button>
     );

@@ -9,6 +9,8 @@
 // FIX #9: orphan ni derived (isFeeConfigOrphan) — fee rules halali
 //            hazifichwi kwa sababu categories zilihydrate baada ya fee rules.
 // FIX #10: addFeeConfigAsync HAIWEKI is_active kwenye PATCH (upsert).
+// FIX #11: Bei ya mali (preview) inaonyesha comma — type="text" +
+//            inputMode="numeric" + applyFormattedInput (cursor-safe).
 // Refresh button inatumia forceRefresh() kwa stores zote.
 // ============================================================
 import React, { useState, useRef, useEffect } from "react";
@@ -112,6 +114,49 @@ function safeStr(v, lang) {
 
 function getLocalized(field, lang) {
   return safeStr(field, lang);
+}
+
+// ── NUMBER FORMATTING HELPERS (comma kila baada ya tarakimu 3) ──
+function formatWithCommas(value) {
+  if (value === "" || value === null || value === undefined) return "";
+  const digits = String(value).replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  return Number(digits).toLocaleString("en-US");
+}
+
+// Inaandika formatted value na kurekebisha cursor position.
+function applyFormattedInput(e, setter) {
+  const input = e.target;
+  const cursorPos = input.selectionStart ?? 0;
+  const oldValue = input.value;
+  const raw = oldValue.replace(/[^0-9]/g, "");
+
+  // Tarakimu ngapi zilizopo upande wa kushoto wa cursor
+  const digitsBeforeCursor = oldValue
+    .slice(0, cursorPos)
+    .replace(/[^0-9]/g, "").length;
+
+  const formatted = raw ? Number(raw).toLocaleString("en-US") : "";
+  setter(formatted);
+
+  requestAnimationFrame(() => {
+    if (!input) return;
+    let newPos = 0;
+    let seen = 0;
+    for (let i = 0; i < formatted.length; i++) {
+      if (/\d/.test(formatted[i])) {
+        if (seen === digitsBeforeCursor) break;
+        seen++;
+      }
+      newPos = i + 1;
+    }
+    if (digitsBeforeCursor >= raw.length) newPos = formatted.length;
+    try {
+      input.setSelectionRange(newPos, newPos);
+    } catch (_) {
+      /* input might be unmounted */
+    }
+  });
 }
 
 function RevenueCard({ accentColor, children }) {
@@ -253,8 +298,12 @@ function FeePreviewCard({
   advertisementPackages,
 }) {
   const t = (sw, en) => (lang === "sw" ? sw : en);
-  const [price, setPrice] = useState(500000);
+  // FIX #11: priceInput ni string formatted (ina comma); price ni namba safi.
+  const [priceInput, setPriceInput] = useState("500,000");
   const [catKey, setCatKey] = useState("");
+
+  // Namba halisi kwa hesabu
+  const price = Number(String(priceInput).replace(/[^0-9]/g, "")) || 0;
 
   const selected =
     listingFeeConfigs.find((c) => String(c.key) === String(catKey)) ||
@@ -357,11 +406,12 @@ function FeePreviewCard({
           <span className="text-xs text-muted uppercase tracking-wide font-semibold">
             {t("Bei ya mali (TZS)", "Listing price (TZS)")}
           </span>
+          {/* FIX #11: type="text" + inputMode="numeric" + applyFormattedInput */}
           <input
-            type="number"
-            min={0}
-            value={price}
-            onChange={(e) => setPrice(Math.max(0, Number(e.target.value) || 0))}
+            type="text"
+            inputMode="numeric"
+            value={priceInput}
+            onChange={(e) => applyFormattedInput(e, setPriceInput)}
             className="w-full border border-hairline rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-gold bg-card"
           />
         </label>

@@ -2,6 +2,7 @@
 // EditableAmount.jsx
 // Inline-edit monetary value — reverts on failure, shows inline error.
 // Comma formatting kila baada ya tarakimu 3, cursor inabaki mahali.
+// Display mode inatumia "en-US" ili comma ionekane kila mahali.
 // ============================================================
 import React, { useState } from "react";
 import { Save, Pencil, X, Loader2, AlertTriangle } from "lucide-react";
@@ -161,7 +162,8 @@ export default function EditableAmount({ value, onSave, prefix = "TZS ", error =
       title="Bofya kuhariri / Click to edit"
     >
       <span style={{ color: "var(--text-primary)" }} className="text-sm font-semibold truncate">
-        {prefix}{safeValue.toLocaleString()}
+        {/* FIX: "en-US" ili comma ionekane kila mahali */}
+        {prefix}{safeValue.toLocaleString("en-US")}
       </span>
       <span
         className="shrink-0 flex items-center justify-center w-7 h-7 rounded-lg"
