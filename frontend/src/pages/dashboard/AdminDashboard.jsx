@@ -700,10 +700,11 @@ export default function AdminDashboard() {
         className="fixed inset-0 z-40"
         onClick={() => setProfileMenuOpen(false)}
       />
-      <div
-        className="absolute right-0 z-50 mt-2 w-64 max-w-[85vw] overflow-hidden rounded-xl border border-white/10 shadow-xl"
-        style={{ background: COLORS.nightSoft || "#141F35" }}
-      >
+     <div
+  data-keep-light
+  className="absolute right-0 z-50 mt-2 w-64 max-w-[85vw] overflow-hidden rounded-xl border border-white/10 shadow-xl"
+  style={{ background: COLORS.nightSoft || "#042475" }}
+>
         <div className="px-4 py-3 border-b border-white/10 flex items-center gap-3">
           <Avatar user={user} size="lg" />
           <div className="min-w-0">
