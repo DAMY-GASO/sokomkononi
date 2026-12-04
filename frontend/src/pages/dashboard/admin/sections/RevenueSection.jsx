@@ -1158,7 +1158,7 @@ export default function RevenueSection() {
           <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
           {refreshing
             ? t("Inasasisha...", "Refreshing...")
-            : t("Sasisha kutoka Backend", "Refresh from Backend")}
+            : t("Sasisha", "Refresh")}
         </button>
         {lastSync && (
           <span className="text-xs text-muted">
