@@ -173,14 +173,14 @@ const SELLER_NAV = [
   { key: "listings", label: { sw: "Mali Zangu", en: "My Listings" }, icon: ListChecks },
   { key: "leads", label: { sw: "Maulizio", en: "Enquiries" }, icon: Inbox },
   { key: "boost", label: { sw: "Angaza Sasa", en: "Boost Now" }, icon: Rocket },
-  { key: "leading", label: { sw: "Kuwa Kipaumbele", en: "Buy Leads" }, icon: TrendingUp },
+  { key: "leading", label: { sw: "Kuwa Kipaumbele", en: "Get priority" }, icon: TrendingUp },
   { key: "advertise", label: { sw: "Tangaza Sasa", en: "Advertise Now" }, icon: Megaphone },
   { key: "deals", label: { sw: "Vyumba vya Majadiliano", en: "Deal Rooms" }, icon: MessagesSquare },
   { key: "notifications", label: { sw: "Taarifa", en: "Notifications" }, icon: Bell },
   { key: "transactions", label: { sw: "Miamala Yangu", en: "My Transactions" }, icon: Receipt },
   { key: "bundles", label: { sw: "Nunua Vifurushi", en: "Buy Bundles" }, icon: Package },
   { key: "verification", label: { sw: "Uthibitisho Wangu", en: "My Verification" }, icon: ShieldCheck },
-  { key: "safety", label: { sw: "Usalama & Msaada", en: "Safety & Support" }, icon: Shield },
+  { key: "safety", label: { sw: "Usalama & Msaada", en: "Safety & Help" }, icon: Shield },
   { key: "feedback", label: { sw: "Maoni Yangu", en: "My Feedback" }, icon: MessageSquarePlus },
 ];
 
@@ -192,11 +192,11 @@ const BUYER_NAV = [
   { key: "deals", label: { sw: "Vyumba vya Majadiliano", en: "Deal Rooms" }, icon: MessagesSquare },
   { key: "reservations", label: { sw: "Mali Nilizoshikilia", en: "My Reservations" }, icon: CalendarCheck },
   { key: "notifications", label: { sw: "Taarifa", en: "Notifications" }, icon: Bell },
-  { key: "waiting", label: { sw: "Orodha ya Kusubiri", en: "Reservation List" }, icon: Clock3 },
+  { key: "waiting", label: { sw: "Orodha ya Kusubiri", en: "Waiting List" }, icon: Clock3 },
   { key: "transactions", label: { sw: "Miamala Yangu", en: "My Transactions" }, icon: Receipt },
   { key: "bundles", label: { sw: "Nunua Vifurushi", en: "Buy Bundles" }, icon: Package },
   { key: "verification", label: { sw: "Uthibitisho Wangu", en: "My Verification" }, icon: ShieldCheck },
-  { key: "safety", label: { sw: "Usalama & Msaada", en: "Safety & Support" }, icon: Shield },
+  { key: "safety", label: { sw: "Usalama & Msaada", en: "Safety & Help" }, icon: Shield },
   { key: "feedback", label: { sw: "Maoni Yangu", en: "My Feedback" }, icon: MessageSquarePlus },
 ];
 
