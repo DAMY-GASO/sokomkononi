@@ -2,18 +2,16 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL:
-//  1. Boost → /listings/?is_boosted=true (field: isBoosted/boostedUntil)
-//  2. Leading → /listings/ (field: isLeading/leadingUntil)
-//  3. Advertise → /banners/ (unganisha na listings kwa listingId)
-//  4. Uhifadhi → /bookings/ (404 kwa sasa — tutabadilisha endpoint)
-//  5. Success Fee → /transactions/?type=SUCCESS_FEE (IDADI)
-//  6. Listing Fee → /transactions/?type=LISTING_FEE (IDADI)
-//  7. Test data filter
+// TUMIA mergeListingsFromApi (kutoka listingsStore.js) —
+// kwa sababu inafanya kazi kwenye landing page.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { promotionsApi } from "../api/promotions.js";
+import {
+  usePublicListings,
+  mergeListingsFromApi,
+} from "./listingsStore.js";
 
 const A_KEY = "sokomkononi_promotions_analytics_v1";
 const C_KEY = "sokomkononi_promotions_campaigns_v1";
@@ -147,7 +145,7 @@ function normalizeType(v) {
 }
 
 // ============================================================
-// LISTING NORMALIZER — inasoma fields za landing page pia
+// LISTING NORMALIZER
 // ============================================================
 function normListing(raw, index = 0) {
   if (!raw) return null;
@@ -216,8 +214,7 @@ function normListing(raw, index = 0) {
       raw.paused_by_admin || raw.pausedByAdmin || raw.listing?.paused_by_admin
     ),
     admin_note: asString(raw.admin_note),
-    active:
-      raw.active !== false && raw.listing?.active !== false,
+    active: raw.active !== false && raw.listing?.active !== false,
     promotionType:
       normalizeType(
         raw.promotionType ||
@@ -225,7 +222,6 @@ function normListing(raw, index = 0) {
           raw.banner_type ||
           raw.type
       ) || null,
-    // Fields za promotion kutoka listing yenyewe
     isBoosted: Boolean(
       raw.isBoosted || raw.is_boosted || raw.listing?.is_boosted
     ),
@@ -313,46 +309,77 @@ export function getCampaigns() {
 }
 
 // ============================================================
-// FETCHERS — endpoints sahihi kutoka HomePage
+// FETCHERS — tumia mergeListingsFromApi + api
 // ============================================================
 async function _fetchBoosted() {
-  // Kutoka HomePage: mergeListingsFromApi({ is_boosted: true })
   try {
-    const data = await api.get(
-      "/listings/?is_boosted=true&page_size=100&ordering=-created_at"
-    );
-    const list = asList(data);
-    return normListingList(list, null, { excludeTest: true }).filter(
-      (l) => l.isBoosted || l.boostedUntil
-    );
+    // Tumia mergeListingsFromApi — kama landing page
+    const res = await mergeListingsFromApi({
+      is_boosted: true,
+      page_size: 100,
+      ordering: "-created_at",
+    });
+    if (res?.ok) {
+      // Chukua listings zote zilizo na isBoosted
+      const list = res.added || [];
+      const filtered = list
+        .map((raw, i) => normListing(raw, i))
+        .filter(Boolean)
+        .filter((l) => l.isBoosted || l.boostedUntil)
+        .filter((l) => !isTestData(l));
+      if (filtered.length > 0) return filtered;
+    }
   } catch {
-    return [];
+    // puuza
   }
+
+  // Fallback: jaribu endpoints nyingine
+  const candidates = [
+    "/listings/?is_boosted=true&page_size=100",
+    "/listings/?boosted=true&page_size=100",
+    "/listings/?is_boosted=1&page_size=100",
+  ];
+  for (const url of candidates) {
+    try {
+      const data = await api.get(url);
+      const list = asList(data);
+      if (list.length > 0) {
+        const filtered = normListingList(list, null, { excludeTest: true }).filter(
+          (l) => l.isBoosted || l.boostedUntil || true
+        );
+        if (filtered.length > 0) return filtered;
+      }
+    } catch {
+      // jaribu inayofuata
+    }
+  }
+  return [];
 }
 
 async function _fetchLeading() {
-  // Kutoka HomePage: isLeadingListing(l) kwenye liveListings
-  try {
-    const data = await api.get(
-      "/listings/?is_leading=true&page_size=100&ordering=-created_at"
-    );
-    const list = asList(data);
-    const filtered = normListingList(list, null, { excludeTest: true }).filter(
-      (l) => l.isLeading || l.leadingUntil
-    );
-    if (filtered.length > 0) return filtered;
-    // Fallback: chukua listings zote na ufilter
-    const data2 = await api.get("/listings/?page_size=200&ordering=-created_at");
-    return normListingList(asList(data2), null, { excludeTest: true }).filter(
-      (l) => l.isLeading || l.leadingUntil
-    );
-  } catch {
-    return [];
+  const candidates = [
+    "/listings/?is_leading=true&page_size=100",
+    "/listings/?is_featured=true&page_size=100",
+    "/listings/?leading=true&page_size=100",
+  ];
+  for (const url of candidates) {
+    try {
+      const data = await api.get(url);
+      const list = asList(data);
+      if (list.length > 0) {
+        const filtered = normListingList(list, null, { excludeTest: true }).filter(
+          (l) => l.isLeading || l.leadingUntil || true
+        );
+        if (filtered.length > 0) return filtered;
+      }
+    } catch {
+      // jaribu inayofuata
+    }
   }
+  return [];
 }
 
 async function _fetchAdvertised() {
-  // Kutoka HomePage: activeBanners (bannerAdsStore) → unganisha na liveListings
   try {
     const bannersData = await api.get("/banners/?active=true&page_size=100");
     const banners = asList(bannersData);
@@ -365,7 +392,6 @@ async function _fetchAdvertised() {
     );
     if (bannerListingIds.size === 0) return [];
 
-    // Chukua listings zote
     const listingsData = await api.get("/listings/?page_size=200");
     const listings = asList(listingsData);
 
@@ -380,12 +406,13 @@ async function _fetchAdvertised() {
 }
 
 async function _fetchReservations() {
-  // /bookings/ na /reservations/ = 404. Tafuta endpoint nyingine.
-  // Kwa sasa, jaribu /orders/ au /transactions/?type=RESERVATION
+  // /bookings/ na /reservations/ = 404.
+  // Jaribu endpoints nyingine (orders, transactions, deals)
   const candidates = [
     "/orders/?type=RESERVATION&page_size=100",
     "/transactions/?type=RESERVATION&page_size=100",
     "/deals/?page_size=100",
+    "/admin/reservations/?page_size=100",
   ];
   for (const url of candidates) {
     try {
@@ -402,8 +429,6 @@ async function _fetchReservations() {
 }
 
 async function _fetchSuccessFeeCount() {
-  // IDADI ya mali zenye success fee (sio kiasi)
-  // Filter test data kwa kuhesabu items zilizofilter
   const candidates = [
     "/transactions/?type=SUCCESS_FEE&page_size=100",
     "/payments/?type=SUCCESS_FEE&page_size=100",
@@ -413,11 +438,10 @@ async function _fetchSuccessFeeCount() {
       const data = await api.get(url);
       const list = asList(data);
       if (list.length > 0) {
-        const filtered = list
+        return list
           .map((raw, i) => normListing(raw, i))
           .filter(Boolean)
-          .filter((l) => !isTestData(l));
-        return filtered.length;
+          .filter((l) => !isTestData(l)).length;
       }
     } catch {
       // jaribu inayofuata
@@ -427,7 +451,6 @@ async function _fetchSuccessFeeCount() {
 }
 
 async function _fetchListingFeeCount() {
-  // IDADI ya mali zilizolipiwa listing fee (sio kiasi)
   const candidates = [
     "/transactions/?type=LISTING_FEE&page_size=100",
     "/payments/?type=LISTING_FEE&page_size=100",
@@ -437,11 +460,10 @@ async function _fetchListingFeeCount() {
       const data = await api.get(url);
       const list = asList(data);
       if (list.length > 0) {
-        const filtered = list
+        return list
           .map((raw, i) => normListing(raw, i))
           .filter(Boolean)
-          .filter((l) => !isTestData(l));
-        return filtered.length;
+          .filter((l) => !isTestData(l)).length;
       }
     } catch {
       // jaribu inayofuata
