@@ -1,3 +1,5 @@
+
+
 // src/config/promotionsStore.js
 // ============================================================
 // promotionsStore.js — API-only via /api/banners/
@@ -9,10 +11,15 @@
 //  - Ongeza cancelPromotionAsync(type, id, reason, refund)
 //  - normalizeListings inasoma `paused_by_admin` na `status`
 //  - hydratePromotionsAnalyticsFromApi inarudisha data kamili
+//  - FALLBACK: kama analytics haitoi list, chukua kutoka endpoints
+//    nyingine (/banners/?type=..., /reservations/, /transactions/)
+//  - normListing imeboreshwa kusoma fields nyingi za backend
+//  - counts recomputed kutoka lists halisi
 //
 // REVENUE: Inatoka usePlatformRevenue("all") (shared/revenue.js).
 // ============================================================
 import { useEffect, useState } from "react";
+import { api } from "../api/client";
 import { promotionsApi } from "../api/promotions.js";
 
 const A_KEY = "sokomkononi_promotions_analytics_v1";
@@ -60,25 +67,48 @@ function writeJson(key, ev, v) {
 }
 
 // ============================================================
+// HELPERS
+// ============================================================
+function asList(data) {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== "object") return [];
+  if (Array.isArray(data.results)) return data.results;
+  if (Array.isArray(data.data)) return data.data;
+  if (Array.isArray(data.items)) return data.items;
+  return [];
+}
+
+// ============================================================
 // LISTING NORMALIZERS
 // ============================================================
 function normListing(raw) {
   if (!raw) return null;
   return {
-    id: raw.id,
-    listingId: raw.listingId ?? raw.listing_id ?? null,
-    title: raw.title || "",
-    category: raw.category || "",
-    seller_name: raw.seller_name || raw.seller || raw.user_name || "",
-    amount: Number(raw.amount) || 0,
+    id: raw.id ?? raw.promotion_id ?? raw.banner_id ?? raw.transaction_id,
+    listingId: raw.listingId ?? raw.listing_id ?? raw.listing?.id ?? null,
+    title: raw.title || raw.listing_title || raw.listing?.title || "",
+    category: raw.category || raw.listing?.category || "",
+    seller_name:
+      raw.seller_name ||
+      raw.seller ||
+      raw.user_name ||
+      raw.seller?.name ||
+      raw.listing?.seller_name ||
+      "",
+    amount: Number(raw.amount ?? raw.fee_amount ?? raw.total) || 0,
     price: raw.price != null ? Number(raw.price) : null,
-    daysRemaining: Number(raw.daysRemaining ?? raw.days_remaining) || 0,
-    date: raw.date || raw.created_at || null,
+    daysRemaining:
+      Number(raw.daysRemaining ?? raw.days_remaining ?? raw.days_left) || 0,
+    date:
+      raw.date || raw.created_at || raw.createdAt || raw.paid_at || null,
     // Hali ya promotion
     status: raw.status || "ACTIVE",
-    paused_by_admin: Boolean(raw.paused_by_admin),
+    paused_by_admin: Boolean(raw.paused_by_admin || raw.pausedByAdmin),
     admin_note: raw.admin_note || "",
     active: raw.active !== false,
+    // Aina ya promotion (kwa filtering/refund mapping)
+    promotionType:
+      raw.promotionType || raw.promotion_type || raw.banner_type || null,
   };
 }
 
@@ -127,25 +157,180 @@ export function getCampaigns() {
 }
 
 // ============================================================
+// FALLBACK FETCHERS — kwa kila aina ya promotion
+// ============================================================
+async function _fetchBoostedFallback() {
+  try {
+    const data = await api.get("/banners/?type=BOOST&active=true");
+    return normListingList(asList(data));
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchLeadingFallback() {
+  try {
+    const data = await api.get("/banners/?type=LEADING&active=true");
+    return normListingList(asList(data));
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchAdvertiseFallback() {
+  try {
+    const data = await api.get("/banners/?type=ADVERTISEMENT&active=true");
+    return normListingList(asList(data));
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchReservationsFallback() {
+  try {
+    const data = await api.get("/reservations/?status=ACTIVE");
+    return normListingList(asList(data));
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchSuccessFeeFallback() {
+  try {
+    const data = await api.get("/transactions/?type=SUCCESS_FEE");
+    return normListingList(asList(data));
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchListingFeeFallback() {
+  try {
+    const data = await api.get("/transactions/?type=LISTING_FEE");
+    return normListingList(asList(data));
+  } catch {
+    return [];
+  }
+}
+
+// ============================================================
 // HYDRATE — ANALYTICS
 // ============================================================
 async function _hydratePromoImpl() {
   try {
     const data = await promotionsApi.analytics();
+
+    // Debug — angalia kile backend inarudisha (ondoa baadaye)
+    if (typeof console !== "undefined") {
+      console.log("[Promotions] analytics raw:", data);
+    }
+
+    // Chukua lists moja kwa moja kama zipo (support snake_case pia)
+    let boosted = normListingList(
+      data?.boostedListings || data?.boosted_listings
+    );
+    let leading = normListingList(
+      data?.leadingListings || data?.leading_listings
+    );
+    let advertised = normListingList(
+      data?.advertisedListings || data?.advertised_listings
+    );
+    let reserved = normListingList(
+      data?.reservedListings || data?.reserved_listings
+    );
+    let successFee = normListingList(
+      data?.successFeeDeals || data?.success_fee_deals
+    );
+    let listingFee = normListingList(
+      data?.listingFeeTransactions || data?.listing_fee_transactions
+    );
+
+    // FALLBACK: kama analytics haitoi list, chukua kutoka endpoints nyingine
+    const needBoost = boosted.length === 0;
+    const needLeading = leading.length === 0;
+    const needAdvertise = advertised.length === 0;
+    const needReserve = reserved.length === 0;
+    const needSuccess = successFee.length === 0;
+    const needListing = listingFee.length === 0;
+
+    if (
+      needBoost ||
+      needLeading ||
+      needAdvertise ||
+      needReserve ||
+      needSuccess ||
+      needListing
+    ) {
+      const [
+        fbBoost,
+        fbLeading,
+        fbAdvertise,
+        fbReserve,
+        fbSuccess,
+        fbListing,
+      ] = await Promise.all([
+        needBoost ? _fetchBoostedFallback() : Promise.resolve([]),
+        needLeading ? _fetchLeadingFallback() : Promise.resolve([]),
+        needAdvertise ? _fetchAdvertiseFallback() : Promise.resolve([]),
+        needReserve ? _fetchReservationsFallback() : Promise.resolve([]),
+        needSuccess ? _fetchSuccessFeeFallback() : Promise.resolve([]),
+        needListing ? _fetchListingFeeFallback() : Promise.resolve([]),
+      ]);
+
+      if (needBoost) boosted = fbBoost;
+      if (needLeading) leading = fbLeading;
+      if (needAdvertise) advertised = fbAdvertise;
+      if (needReserve) reserved = fbReserve;
+      if (needSuccess) successFee = fbSuccess;
+      if (needListing) listingFee = fbListing;
+
+      if (typeof console !== "undefined") {
+        console.log("[Promotions] fallback results:", {
+          boosted: fbBoost.length,
+          leading: fbLeading.length,
+          advertised: fbAdvertise.length,
+          reserved: fbReserve.length,
+          successFee: fbSuccess.length,
+          listingFee: fbListing.length,
+        });
+      }
+    }
+
     const merged = {
       ...EMPTY_ANALYTICS,
       ...data,
-      boostedListings: normListingList(data?.boostedListings),
-      leadingListings: normListingList(data?.leadingListings),
-      advertisedListings: normListingList(data?.advertisedListings),
-      reservedListings: normListingList(data?.reservedListings),
-      successFeeDeals: normListingList(data?.successFeeDeals),
-      listingFeeTransactions: normListingList(data?.listingFeeTransactions),
-      counts: { ...EMPTY_ANALYTICS.counts, ...(data?.counts || {}) },
+      boostedListings: boosted,
+      leadingListings: leading,
+      advertisedListings: advertised,
+      reservedListings: reserved,
+      successFeeDeals: successFee,
+      listingFeeTransactions: listingFee,
+      counts: {
+        ...EMPTY_ANALYTICS.counts,
+        ...(data?.counts || {}),
+        // Recompute counts kutoka lists halisi (ukweli wa data)
+        boosted: boosted.length,
+        leading: leading.length,
+        advertised: advertised.length,
+        reserved: reserved.length,
+        successFee: successFee.length,
+        listingFee: listingFee.length,
+        totalActive:
+          boosted.length +
+          leading.length +
+          advertised.length +
+          reserved.length +
+          successFee.length +
+          listingFee.length,
+      },
     };
+
     writeJson(A_KEY, A_EV, merged);
     return { ok: true, data: merged };
   } catch (err) {
+    if (typeof console !== "undefined") {
+      console.error("[Promotions] hydrate error:", err);
+    }
     return { ok: false, error: err };
   }
 }
@@ -156,11 +341,11 @@ export function hydratePromotionsAnalyticsFromApi(...args) {
   if (_inflight_hydratePromotionsAnalyticsFromApi) {
     return _inflight_hydratePromotionsAnalyticsFromApi;
   }
-  _inflight_hydratePromotionsAnalyticsFromApi = _hydratePromoImpl(...args).finally(
-    () => {
-      _inflight_hydratePromotionsAnalyticsFromApi = null;
-    }
-  );
+  _inflight_hydratePromotionsAnalyticsFromApi = _hydratePromoImpl(
+    ...args
+  ).finally(() => {
+    _inflight_hydratePromotionsAnalyticsFromApi = null;
+  });
   return _inflight_hydratePromotionsAnalyticsFromApi;
 }
 
@@ -170,7 +355,7 @@ export function hydratePromotionsAnalyticsFromApi(...args) {
 export async function hydrateCampaignsFromApi() {
   try {
     const data = await promotionsApi.campaigns.list();
-    const list = Array.isArray(data) ? data : data?.results || [];
+    const list = asList(data);
     const normalized = list.map(normCampaign).filter(Boolean);
     writeJson(C_KEY, C_EV, normalized);
     return { ok: true, count: normalized.length };

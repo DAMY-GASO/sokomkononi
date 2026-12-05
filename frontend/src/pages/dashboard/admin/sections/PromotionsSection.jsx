@@ -11,6 +11,7 @@
 //  - actionBusy inazuia double-click
 //  - Cancel modal inaonyesha refund preview
 //  - "Revenue by Type" IMEONDOLEWA — mapato yako Overview
+//  - MPYA: Refresh button ya kupakua data halisi kutoka API
 // ============================================================
 
 import React, { useState } from "react";
@@ -32,6 +33,7 @@ import {
   Pause,
   Play,
   Receipt,
+  RefreshCw,
 } from "lucide-react";
 import { COLORS, formatTZS, timeAgo } from "../shared/constants.js";
 import { getCategory, getCategoryIcon } from "../../../../config/categoriesStore.js";
@@ -45,6 +47,7 @@ import {
   pausePromotionAsync,
   resumePromotionAsync,
   cancelPromotionAsync,
+  hydratePromotionsAnalyticsFromApi,
 } from "../../../../config/promotionsStore.js";
 import { useRefunds } from "../../../../config/refundsStore.js";
 import { CHART } from "../shared/chartColors.js";
@@ -99,9 +102,6 @@ const PROMO_TYPES = {
 
 // ============================================================
 // REFUND TRACKING — unganisha refundsStore na promotions
-// Refund inahusishwa na promotion kwa (promotionType, promotionId).
-// Backend inaweza kurudisha aina kama "BOOST" / "ADVERTISEMENT" n.k.,
-// kwa hiyo tunanormalize kabla ya kulinganisha.
 // ============================================================
 const REFUND_TYPE_ALIASES = {
   boost: "boost",
@@ -804,12 +804,30 @@ export default function PromotionsSection() {
   const [addingCampaign, setAddingCampaign] = useState(false);
   const [busy, setBusy] = useState({});
   const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   // pause/resume/cancel
   const [confirmAction, setConfirmAction] = useState(null);
   const [actionBusy, setActionBusy] = useState({});
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
+
+  // ============================================================
+  // REFRESH — pakua data halisi kutoka API
+  // ============================================================
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError("");
+    const res = await hydratePromotionsAnalyticsFromApi();
+    if (!res?.ok) {
+      setError(
+        res?.error?.message ||
+          t("Imeshindwa kupakua data.", "Failed to refresh data.")
+      );
+    }
+    setRefreshing(false);
+  };
 
   // ============================================================
   // PROMOTION ACTION HANDLERS
@@ -1240,13 +1258,33 @@ export default function PromotionsSection() {
   // ============================================================
   return (
     <div className="w-full max-w-7xl mx-auto min-w-0 overflow-hidden">
-      <SectionHeader
-        title={t("Matangazo & Kampeni", "Promotions & Campaigns")}
-        subtitle={t(
-          "Fuatilia na simamia promotions. Unaweza kusimamisha promotion kama kuna mkanganyiko wa malipo.",
-          "Track and manage promotions. You can pause a promotion if there's a payment conflict."
-        )}
-      />
+      <div className="flex items-start justify-between gap-2 mb-4 w-full min-w-0">
+        <div className="flex-1 min-w-0">
+          <SectionHeader
+            title={t("Matangazo & Kampeni", "Promotions & Campaigns")}
+            subtitle={t(
+              "Fuatilia na simamia promotions. Unaweza kusimamisha promotion kama kuna mkanganyiko wa malipo.",
+              "Track and manage promotions. You can pause a promotion if there's a payment conflict."
+            )}
+          />
+        </div>
+        <button
+          onClick={handleRefresh}
+          disabled={refreshing}
+          style={{ borderColor: COLORS.sandLine }}
+          className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border disabled:opacity-50 disabled:cursor-not-allowed shrink-0 mt-1"
+          title={t("Pakua data halisi", "Refresh data")}
+        >
+          {refreshing ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <RefreshCw size={14} />
+          )}
+          <span className="hidden sm:inline">
+            {t("Sasisha", "Refresh")}
+          </span>
+        </button>
+      </div>
 
       {/* Error banner */}
       {error && (
