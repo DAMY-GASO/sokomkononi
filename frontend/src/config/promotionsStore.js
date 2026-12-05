@@ -1,22 +1,15 @@
-
-
 // src/config/promotionsStore.js
 // ============================================================
 // promotionsStore.js — API-only via /api/banners/
-// Counts na listings za promotions.
 //
 // Marekebisho:
-//  - Ongeza pausePromotionAsync(type, id, reason)
-//  - Ongeza resumePromotionAsync(type, id, note)
-//  - Ongeza cancelPromotionAsync(type, id, reason, refund)
-//  - normalizeListings inasoma `paused_by_admin` na `status`
-//  - hydratePromotionsAnalyticsFromApi inarudisha data kamili
-//  - FALLBACK: kama analytics haitoi list, chukua kutoka endpoints
-//    nyingine (/banners/?type=..., /reservations/, /transactions/)
-//  - normListing imeboreshwa kusoma fields nyingi za backend
+//  - asString helper — inashughulikia object {id,name,email} → string
+//    (fix ya React error #31)
+//  - normListing imeboreshwa kutumia asString kwa fields zote
+//  - Fallback fetchers kwa kila aina ya promotion
+//  - Reservations fallback inajaribu endpoints mbalimbali (404 fix)
+//  - Debug logs zenye JSON.stringify ili kuona muundo kamili
 //  - counts recomputed kutoka lists halisi
-//
-// REVENUE: Inatoka usePlatformRevenue("all") (shared/revenue.js).
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -62,8 +55,12 @@ function readJson(key, fb) {
 
 function writeJson(key, ev, v) {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(key, JSON.stringify(v));
-  window.dispatchEvent(new Event(ev));
+  try {
+    window.localStorage.setItem(key, JSON.stringify(v));
+    window.dispatchEvent(new Event(ev));
+  } catch {
+    // Tracking prevention / storage blocked — puuza
+  }
 }
 
 // ============================================================
@@ -78,6 +75,27 @@ function asList(data) {
   return [];
 }
 
+// Muhimu: toa string kutoka object au string
+// Inashughulikia {id, name, email} → name
+function asString(v) {
+  if (v == null) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number") return String(v);
+  if (typeof v === "boolean") return String(v);
+  if (typeof v === "object") {
+    return (
+      v.name ||
+      v.full_name ||
+      v.username ||
+      v.email ||
+      v.title ||
+      v.label ||
+      ""
+    );
+  }
+  return "";
+}
+
 // ============================================================
 // LISTING NORMALIZERS
 // ============================================================
@@ -86,14 +104,24 @@ function normListing(raw) {
   return {
     id: raw.id ?? raw.promotion_id ?? raw.banner_id ?? raw.transaction_id,
     listingId: raw.listingId ?? raw.listing_id ?? raw.listing?.id ?? null,
-    title: raw.title || raw.listing_title || raw.listing?.title || "",
-    category: raw.category || raw.listing?.category || "",
+    title:
+      asString(raw.title) ||
+      asString(raw.listing_title) ||
+      asString(raw.listing?.title) ||
+      "",
+    category:
+      asString(raw.category) ||
+      asString(raw.listing?.category) ||
+      "",
     seller_name:
-      raw.seller_name ||
-      raw.seller ||
-      raw.user_name ||
-      raw.seller?.name ||
-      raw.listing?.seller_name ||
+      asString(raw.seller_name) ||
+      asString(raw.seller) ||
+      asString(raw.user_name) ||
+      asString(raw.seller?.name) ||
+      asString(raw.user) ||
+      asString(raw.listing?.seller_name) ||
+      asString(raw.listing?.seller) ||
+      asString(raw.listing?.user) ||
       "",
     amount: Number(raw.amount ?? raw.fee_amount ?? raw.total) || 0,
     price: raw.price != null ? Number(raw.price) : null,
@@ -101,12 +129,10 @@ function normListing(raw) {
       Number(raw.daysRemaining ?? raw.days_remaining ?? raw.days_left) || 0,
     date:
       raw.date || raw.created_at || raw.createdAt || raw.paid_at || null,
-    // Hali ya promotion
     status: raw.status || "ACTIVE",
     paused_by_admin: Boolean(raw.paused_by_admin || raw.pausedByAdmin),
-    admin_note: raw.admin_note || "",
+    admin_note: asString(raw.admin_note),
     active: raw.active !== false,
-    // Aina ya promotion (kwa filtering/refund mapping)
     promotionType:
       raw.promotionType || raw.promotion_type || raw.banner_type || null,
   };
@@ -123,10 +149,13 @@ function normListingList(list) {
 function toBilingual(field) {
   if (!field) return { sw: "", en: "" };
   if (typeof field === "string") return { sw: field, en: field };
-  return {
-    sw: field.sw || field.en || "",
-    en: field.en || field.sw || "",
-  };
+  if (typeof field === "object") {
+    return {
+      sw: asString(field.sw) || asString(field.en) || "",
+      en: asString(field.en) || asString(field.sw) || "",
+    };
+  }
+  return { sw: "", en: "" };
 }
 
 function normCampaign(raw) {
@@ -157,60 +186,75 @@ export function getCampaigns() {
 }
 
 // ============================================================
-// FALLBACK FETCHERS — kwa kila aina ya promotion
+// FALLBACK FETCHERS
 // ============================================================
-async function _fetchBoostedFallback() {
-  try {
-    const data = await api.get("/banners/?type=BOOST&active=true");
-    return normListingList(asList(data));
-  } catch {
-    return [];
+async function _tryEndpoints(urls) {
+  for (const url of urls) {
+    try {
+      const data = await api.get(url);
+      const list = asList(data);
+      if (list.length > 0) return normListingList(list);
+    } catch {
+      // jaribu inayofuata
+    }
   }
+  return [];
+}
+
+async function _fetchBoostedFallback() {
+  return _tryEndpoints([
+    "/banners/?type=BOOST&active=true",
+    "/banners/?type=boost&active=true",
+    "/banners/?type=BOOST",
+    "/promotions/?type=BOOST&active=true",
+  ]);
 }
 
 async function _fetchLeadingFallback() {
-  try {
-    const data = await api.get("/banners/?type=LEADING&active=true");
-    return normListingList(asList(data));
-  } catch {
-    return [];
-  }
+  return _tryEndpoints([
+    "/banners/?type=LEADING&active=true",
+    "/banners/?type=leading&active=true",
+    "/banners/?type=LEADING",
+    "/promotions/?type=LEADING&active=true",
+  ]);
 }
 
 async function _fetchAdvertiseFallback() {
-  try {
-    const data = await api.get("/banners/?type=ADVERTISEMENT&active=true");
-    return normListingList(asList(data));
-  } catch {
-    return [];
-  }
+  return _tryEndpoints([
+    "/banners/?type=ADVERTISEMENT&active=true",
+    "/banners/?type=advertisement&active=true",
+    "/banners/?type=ADVERTISE&active=true",
+    "/banners/?type=ADVERTISEMENT",
+    "/promotions/?type=ADVERTISEMENT&active=true",
+  ]);
 }
 
 async function _fetchReservationsFallback() {
-  try {
-    const data = await api.get("/reservations/?status=ACTIVE");
-    return normListingList(asList(data));
-  } catch {
-    return [];
-  }
+  // /reservations/ inarudisha 404 — jaribu endpoints nyingine
+  return _tryEndpoints([
+    "/banners/?type=RESERVATION&active=true",
+    "/banners/?type=RESERVED&active=true",
+    "/banners/?type=reservation",
+    "/bookings/?status=ACTIVE",
+    "/reservations/?status=ACTIVE",
+    "/reservations/",
+  ]);
 }
 
 async function _fetchSuccessFeeFallback() {
-  try {
-    const data = await api.get("/transactions/?type=SUCCESS_FEE");
-    return normListingList(asList(data));
-  } catch {
-    return [];
-  }
+  return _tryEndpoints([
+    "/transactions/?type=SUCCESS_FEE",
+    "/transactions/?type=success_fee",
+    "/payments/?type=SUCCESS_FEE",
+  ]);
 }
 
 async function _fetchListingFeeFallback() {
-  try {
-    const data = await api.get("/transactions/?type=LISTING_FEE");
-    return normListingList(asList(data));
-  } catch {
-    return [];
-  }
+  return _tryEndpoints([
+    "/transactions/?type=LISTING_FEE",
+    "/transactions/?type=listing_fee",
+    "/payments/?type=LISTING_FEE",
+  ]);
 }
 
 // ============================================================
@@ -220,12 +264,11 @@ async function _hydratePromoImpl() {
   try {
     const data = await promotionsApi.analytics();
 
-    // Debug — angalia kile backend inarudisha (ondoa baadaye)
     if (typeof console !== "undefined") {
-      console.log("[Promotions] analytics raw:", data);
+      console.log("[Promotions] analytics raw:", JSON.stringify(data, null, 2));
+      console.log("[Promotions] keys:", Object.keys(data || {}));
     }
 
-    // Chukua lists moja kwa moja kama zipo (support snake_case pia)
     let boosted = normListingList(
       data?.boostedListings || data?.boosted_listings
     );
@@ -245,7 +288,10 @@ async function _hydratePromoImpl() {
       data?.listingFeeTransactions || data?.listing_fee_transactions
     );
 
-    // FALLBACK: kama analytics haitoi list, chukua kutoka endpoints nyingine
+    if (typeof console !== "undefined" && boosted.length > 0) {
+      console.log("[Promotions] boosted sample:", boosted[0]);
+    }
+
     const needBoost = boosted.length === 0;
     const needLeading = leading.length === 0;
     const needAdvertise = advertised.length === 0;
@@ -293,6 +339,9 @@ async function _hydratePromoImpl() {
           successFee: fbSuccess.length,
           listingFee: fbListing.length,
         });
+        if (fbBoost.length > 0) {
+          console.log("[Promotions] fallback boosted sample:", fbBoost[0]);
+        }
       }
     }
 
@@ -308,7 +357,6 @@ async function _hydratePromoImpl() {
       counts: {
         ...EMPTY_ANALYTICS.counts,
         ...(data?.counts || {}),
-        // Recompute counts kutoka lists halisi (ukweli wa data)
         boosted: boosted.length,
         leading: leading.length,
         advertised: advertised.length,
@@ -428,7 +476,6 @@ export async function removeCampaignAsync(id) {
 export async function toggleCampaignAsync(id) {
   try {
     const res = await promotionsApi.campaigns.toggle(id);
-    // Refresh campaigns kutoka API
     await hydrateCampaignsFromApi();
     return { ok: true, active: res?.active };
   } catch (err) {
@@ -445,7 +492,6 @@ export async function pausePromotionAsync(type, id, reason = "") {
   }
   try {
     const res = await promotionsApi.admin.pause(type, id, reason);
-    // Refresh analytics ili UI ionyeshe hali mpya
     await hydratePromotionsAnalyticsFromApi();
     return { ok: true, data: res };
   } catch (err) {
@@ -466,10 +512,6 @@ export async function resumePromotionAsync(type, id, note = "") {
   }
 }
 
-/**
- * Cancel promotion. Kama `refund === true`, backend itaunda Refund record
- * na admin atashughulikia kwenye Refunds section.
- */
 export async function cancelPromotionAsync(
   type,
   id,
