@@ -3,11 +3,12 @@
 // promotionsStore.js — API-only
 //
 // Fixes:
-//  - usePromotions() inasoma data MOJA KWA MOJA kutoka API
-//    (haitegemei localStorage — Tracking Prevention fix)
-//  - normListing ina fallback id (haiondoi items)
-//  - writeJson ina try/catch (storage blocked safe)
-//  - Debug logs za raw vs normalized counts
+//  - writeJson: dispatchEvent nje ya try/catch ya setItem
+//    (event inatumwa hata kama localStorage imezuiwa)
+//  - usePromotions: inasoma res.data moja kwa moja kutoka API
+//  - normListing: fallback id (haiondoi items)
+//  - Fallback fetchers kwa kila promotion type
+//  - Debug logs
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -52,11 +53,17 @@ function readJson(key, fb) {
 
 function writeJson(key, ev, v) {
   if (typeof window === "undefined") return;
+  // Jaribu kuandika — lakini USIZUIE dispatch hata ikishindwa
   try {
     window.localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    // Storage blocked (Tracking Prevention) — puuza
+  }
+  // Dispatch event KILA WAKATI
+  try {
     window.dispatchEvent(new Event(ev));
   } catch {
-    // Storage blocked — puuza
+    // puuza
   }
 }
 
@@ -140,9 +147,7 @@ function normListing(raw, index = 0) {
 
 function normListingList(list) {
   if (!Array.isArray(list)) return [];
-  return list
-    .map((raw, i) => normListing(raw, i))
-    .filter(Boolean);
+  return list.map((raw, i) => normListing(raw, i)).filter(Boolean);
 }
 
 // ============================================================
@@ -264,23 +269,6 @@ async function _hydratePromoImpl() {
         "[Promotions] analytics raw:",
         JSON.stringify(data, null, 2)
       );
-      console.log("[Promotions] keys:", Object.keys(data || {}));
-
-      const rawLeading =
-        data?.leadingListings || data?.leading_listings;
-      const rawAdvertised =
-        data?.advertisedListings || data?.advertised_listings;
-
-      console.log(
-        "[Promotions] RAW leading:",
-        Array.isArray(rawLeading) ? rawLeading.length : "not-array",
-        rawLeading
-      );
-      console.log(
-        "[Promotions] RAW advertised:",
-        Array.isArray(rawAdvertised) ? rawAdvertised.length : "not-array",
-        rawAdvertised
-      );
     }
 
     let boosted = normListingList(
@@ -301,17 +289,6 @@ async function _hydratePromoImpl() {
     let listingFee = normListingList(
       data?.listingFeeTransactions || data?.listing_fee_transactions
     );
-
-    if (typeof console !== "undefined") {
-      console.log("[Promotions] NORMALIZED counts:", {
-        boosted: boosted.length,
-        leading: leading.length,
-        advertised: advertised.length,
-        reserved: reserved.length,
-        successFee: successFee.length,
-        listingFee: listingFee.length,
-      });
-    }
 
     const needBoost = boosted.length === 0;
     const needLeading = leading.length === 0;
@@ -390,6 +367,10 @@ async function _hydratePromoImpl() {
           listingFee.length,
       },
     };
+
+    if (typeof console !== "undefined") {
+      console.log("[Promotions] merged counts:", merged.counts);
+    }
 
     writeJson(A_KEY, A_EV, merged);
     return { ok: true, data: merged };
@@ -546,7 +527,7 @@ export async function cancelPromotionAsync(
 }
 
 // ============================================================
-// HOOKS
+// HOOKS — MUHIMU: res.data moja kwa moja, sio localStorage
 // ============================================================
 export function usePromotions() {
   const [a, setA] = useState(null);
@@ -557,16 +538,24 @@ export function usePromotions() {
 
     (async () => {
       const res = await hydratePromotionsAnalyticsFromApi();
-      if (alive && res?.ok && res.data) setA(res.data);
+      if (alive && res?.ok && res.data) {
+        // MUHIMU: tumia res.data MOJA KWA MOJA
+        setA(res.data);
+      } else if (alive) {
+        // fallback kwa cache (kama ipo)
+        const cached = readJson(A_KEY, null);
+        if (cached) setA(cached);
+      }
 
       const cRes = await hydrateCampaignsFromApi();
       if (alive && cRes?.ok && cRes.data) setC(cRes.data);
       else if (alive) setC(getCampaigns());
     })();
 
+    // Sikiliza events — lakini setA inatumia cache tu kama res.data haipo
     const sa = () => {
       const cached = readJson(A_KEY, null);
-      if (cached) setA(cached);
+      if (cached) setA((prev) => prev || cached);
     };
     const sc = () => setC(getCampaigns());
 
