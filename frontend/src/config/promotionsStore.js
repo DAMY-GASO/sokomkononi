@@ -2,13 +2,12 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// Fixes:
-//  - writeJson: dispatchEvent nje ya try/catch ya setItem
-//    (event inatumwa hata kama localStorage imezuiwa)
-//  - usePromotions: inasoma res.data moja kwa moja kutoka API
-//  - normListing: fallback id (haiondoi items)
-//  - Fallback fetchers kwa kila promotion type
-//  - Debug logs
+// KANUNI:
+//  1. counts kutoka /banners/analytics/ ni SOURCE OF TRUTH
+//  2. Fallback inatumika TU kama counts zote ni 0 (backend haitoi data)
+//  3. Kila item ya fallback lazima iwe na promotionType inayolingana
+//  4. Test data ("Report download", "test") inaondolewa
+//  5. Reservations: /reservations/ tu (404 = 0, sio /bookings/)
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -40,6 +39,25 @@ const EMPTY_ANALYTICS = {
   source: "empty",
 };
 
+// ============================================================
+// TEST DATA FILTER — ond. "Report download", "test", n.k.
+// ============================================================
+const TEST_TITLE_PATTERNS = [
+  /report\s*download/i,
+  /\btest\b/i,
+  /\bdummy\b/i,
+  /\bsample\b/i,
+  /^report\s*—/i,
+];
+
+function isTestData(item) {
+  const title = String(item?.title || "");
+  return TEST_TITLE_PATTERNS.some((re) => re.test(title));
+}
+
+// ============================================================
+// HELPERS
+// ============================================================
 function readJson(key, fb) {
   if (typeof window === "undefined") return fb;
   try {
@@ -53,13 +71,11 @@ function readJson(key, fb) {
 
 function writeJson(key, ev, v) {
   if (typeof window === "undefined") return;
-  // Jaribu kuandika — lakini USIZUIE dispatch hata ikishindwa
   try {
     window.localStorage.setItem(key, JSON.stringify(v));
   } catch {
-    // Storage blocked (Tracking Prevention) — puuza
+    // Storage blocked — puuza
   }
-  // Dispatch event KILA WAKATI
   try {
     window.dispatchEvent(new Event(ev));
   } catch {
@@ -95,8 +111,24 @@ function asString(v) {
   return "";
 }
 
+function normalizeType(v) {
+  const k = String(v ?? "").trim().toUpperCase();
+  if (k === "BOOST" || k === "BOOSTING") return "BOOST";
+  if (k === "LEADING") return "LEADING";
+  if (
+    k === "ADVERTISEMENT" ||
+    k === "ADVERTISE" ||
+    k === "BANNER" ||
+    k === "AD"
+  )
+    return "ADVERTISEMENT";
+  if (k === "RESERVATION" || k === "RESERVED" || k === "RESERVE")
+    return "RESERVATION";
+  return k;
+}
+
 // ============================================================
-// LISTING NORMALIZERS
+// LISTING NORMALIZER
 // ============================================================
 function normListing(raw, index = 0) {
   if (!raw) return null;
@@ -141,13 +173,26 @@ function normListing(raw, index = 0) {
     admin_note: asString(raw.admin_note),
     active: raw.active !== false,
     promotionType:
-      raw.promotionType || raw.promotion_type || raw.banner_type || null,
+      normalizeType(
+        raw.promotionType || raw.promotion_type || raw.banner_type || raw.type
+      ) || null,
   };
 }
 
-function normListingList(list) {
+function normListingList(list, expectedType = null, { excludeTest = true } = {}) {
   if (!Array.isArray(list)) return [];
-  return list.map((raw, i) => normListing(raw, i)).filter(Boolean);
+  return list
+    .map((raw, i) => normListing(raw, i))
+    .filter(Boolean)
+    .filter((l) => {
+      // Kama expectedType imetolewa, item lazima iwe na type inayolingana
+      if (expectedType) {
+        const t = normalizeType(l.promotionType);
+        if (t !== expectedType) return false;
+      }
+      if (excludeTest && isTestData(l)) return false;
+      return true;
+    });
 }
 
 // ============================================================
@@ -193,14 +238,20 @@ export function getCampaigns() {
 }
 
 // ============================================================
-// FALLBACK FETCHERS
+// FALLBACK FETCHERS — FILTERED kwa type
 // ============================================================
-async function _tryEndpoints(urls) {
+async function _fetchByType(expectedType, urls) {
   for (const url of urls) {
     try {
       const data = await api.get(url);
       const list = asList(data);
-      if (list.length > 0) return normListingList(list);
+      if (list.length > 0) {
+        // Filter kwa expectedType
+        const filtered = normListingList(list, expectedType, {
+          excludeTest: true,
+        });
+        if (filtered.length > 0) return filtered;
+      }
     } catch {
       // jaribu inayofuata
     }
@@ -209,52 +260,44 @@ async function _tryEndpoints(urls) {
 }
 
 const _fetchBoostedFallback = () =>
-  _tryEndpoints([
+  _fetchByType("BOOST", [
     "/banners/?type=BOOST&active=true",
     "/banners/?type=boost&active=true",
-    "/banners/?type=BOOST",
     "/promotions/?type=BOOST&active=true",
   ]);
 
 const _fetchLeadingFallback = () =>
-  _tryEndpoints([
+  _fetchByType("LEADING", [
     "/banners/?type=LEADING&active=true",
     "/banners/?type=leading&active=true",
-    "/banners/?type=LEADING",
     "/promotions/?type=LEADING&active=true",
   ]);
 
 const _fetchAdvertiseFallback = () =>
-  _tryEndpoints([
+  _fetchByType("ADVERTISEMENT", [
     "/banners/?type=ADVERTISEMENT&active=true",
     "/banners/?type=advertisement&active=true",
-    "/banners/?type=ADVERTISE&active=true",
-    "/banners/?type=ADVERTISEMENT",
     "/promotions/?type=ADVERTISEMENT&active=true",
   ]);
 
 const _fetchReservationsFallback = () =>
-  _tryEndpoints([
+  _fetchByType("RESERVATION", [
     "/banners/?type=RESERVATION&active=true",
     "/banners/?type=RESERVED&active=true",
-    "/banners/?type=reservation",
-    "/bookings/?status=ACTIVE",
-    "/reservations/?status=ACTIVE",
-    "/reservations/",
+    // USITUMIE /bookings/ — bookings si reservations
+    // USITUMIE /reservations/ kama 404
   ]);
 
 const _fetchSuccessFeeFallback = () =>
-  _tryEndpoints([
+  _fetchByType("SUCCESS_FEE", [
     "/transactions/?type=SUCCESS_FEE",
     "/transactions/?type=success_fee",
-    "/payments/?type=SUCCESS_FEE",
   ]);
 
 const _fetchListingFeeFallback = () =>
-  _tryEndpoints([
+  _fetchByType("LISTING_FEE", [
     "/transactions/?type=LISTING_FEE",
     "/transactions/?type=listing_fee",
-    "/payments/?type=LISTING_FEE",
   ]);
 
 // ============================================================
@@ -271,74 +314,108 @@ async function _hydratePromoImpl() {
       );
     }
 
-    let boosted = normListingList(
-      data?.boostedListings || data?.boosted_listings
-    );
-    let leading = normListingList(
-      data?.leadingListings || data?.leading_listings
-    );
-    let advertised = normListingList(
-      data?.advertisedListings || data?.advertised_listings
-    );
-    let reserved = normListingList(
-      data?.reservedListings || data?.reserved_listings
-    );
-    let successFee = normListingList(
-      data?.successFeeDeals || data?.success_fee_deals
-    );
-    let listingFee = normListingList(
-      data?.listingFeeTransactions || data?.listing_fee_transactions
-    );
+    // ===== HATUA 1: soma lists na counts kutoka analytics =====
+    const rawBoosted = data?.boostedListings || data?.boosted_listings || [];
+    const rawLeading = data?.leadingListings || data?.leading_listings || [];
+    const rawAdvertised =
+      data?.advertisedListings || data?.advertised_listings || [];
+    const rawReserved =
+      data?.reservedListings || data?.reserved_listings || [];
+    const rawSuccess =
+      data?.successFeeDeals || data?.success_fee_deals || [];
+    const rawListing =
+      data?.listingFeeTransactions || data?.listing_fee_transactions || [];
 
-    const needBoost = boosted.length === 0;
-    const needLeading = leading.length === 0;
-    const needAdvertise = advertised.length === 0;
-    const needReserve = reserved.length === 0;
-    const needSuccess = successFee.length === 0;
-    const needListing = listingFee.length === 0;
+    const counts = { ...EMPTY_ANALYTICS.counts, ...(data?.counts || {}) };
+    const apiCounts = {
+      boosted: Number(counts.boosted) || 0,
+      leading: Number(counts.leading) || 0,
+      advertised: Number(counts.advertised) || 0,
+      reserved: Number(counts.reserved) || 0,
+      successFee: Number(counts.successFee) || 0,
+      listingFee: Number(counts.listingFee) || 0,
+    };
 
-    if (
-      needBoost ||
-      needLeading ||
-      needAdvertise ||
-      needReserve ||
-      needSuccess ||
-      needListing
-    ) {
-      const [
-        fbBoost,
-        fbLeading,
-        fbAdvertise,
-        fbReserve,
-        fbSuccess,
-        fbListing,
-      ] = await Promise.all([
-        needBoost ? _fetchBoostedFallback() : Promise.resolve([]),
-        needLeading ? _fetchLeadingFallback() : Promise.resolve([]),
-        needAdvertise ? _fetchAdvertiseFallback() : Promise.resolve([]),
-        needReserve ? _fetchReservationsFallback() : Promise.resolve([]),
-        needSuccess ? _fetchSuccessFeeFallback() : Promise.resolve([]),
-        needListing ? _fetchListingFeeFallback() : Promise.resolve([]),
+    // Normalize lists (filter test data)
+    let boosted = normListingList(rawBoosted, "BOOST");
+    let leading = normListingList(rawLeading, "LEADING");
+    let advertised = normListingList(rawAdvertised, "ADVERTISEMENT");
+    let reserved = normListingList(rawReserved, "RESERVATION");
+    let successFee = normListingList(rawSuccess, "SUCCESS_FEE");
+    let listingFee = normListingList(rawListing, "LISTING_FEE");
+
+    // ===== HATUA 2: KANUNI — fallback TU kama counts ZOTE ni 0 =====
+    const allCountsZero =
+      apiCounts.boosted === 0 &&
+      apiCounts.leading === 0 &&
+      apiCounts.advertised === 0 &&
+      apiCounts.reserved === 0 &&
+      apiCounts.successFee === 0 &&
+      apiCounts.listingFee === 0;
+
+    if (typeof console !== "undefined") {
+      console.log("[Promotions] apiCounts:", apiCounts, "allCountsZero:", allCountsZero);
+    }
+
+    if (allCountsZero) {
+      // Backend haitoi data kabisa — tumia fallback
+      if (typeof console !== "undefined") {
+        console.log("[Promotions] counts zote 0 — tumia fallback");
+      }
+      const [fbB, fbL, fbA, fbR, fbS, fbLi] = await Promise.all([
+        _fetchBoostedFallback(),
+        _fetchLeadingFallback(),
+        _fetchAdvertiseFallback(),
+        _fetchReservationsFallback(),
+        _fetchSuccessFeeFallback(),
+        _fetchListingFeeFallback(),
       ]);
-
-      if (needBoost) boosted = fbBoost;
-      if (needLeading) leading = fbLeading;
-      if (needAdvertise) advertised = fbAdvertise;
-      if (needReserve) reserved = fbReserve;
-      if (needSuccess) successFee = fbSuccess;
-      if (needListing) listingFee = fbListing;
+      boosted = fbB;
+      leading = fbL;
+      advertised = fbA;
+      reserved = fbR;
+      successFee = fbS;
+      listingFee = fbLi;
 
       if (typeof console !== "undefined") {
         console.log("[Promotions] fallback results:", {
-          boosted: fbBoost.length,
-          leading: fbLeading.length,
-          advertised: fbAdvertise.length,
-          reserved: fbReserve.length,
-          successFee: fbSuccess.length,
-          listingFee: fbListing.length,
+          boosted: fbB.length,
+          leading: fbL.length,
+          advertised: fbA.length,
+          reserved: fbR.length,
+          successFee: fbS.length,
+          listingFee: fbLi.length,
         });
       }
+    } else {
+      // Counts ni source of truth — tumia lists zenye data TU
+      // Kama count > 0 lakini list ni tupu, bado onyesha count
+      // (backend inaweza kuwa na count bila list — hii ni OK)
+      if (typeof console !== "undefined") {
+        console.log("[Promotions] counts ni source of truth — fallback HAIKUJA");
+      }
     }
+
+    // ===== HATUA 3: counts za mwisho =====
+    // Kama counts zilikuwa 0 lakini fallback imepata data, tumia length
+    // Kama counts zilikuwa > 0, tumia counts (backend ndio sahihi)
+    const finalCounts = {
+      boosted: apiCounts.boosted > 0 ? apiCounts.boosted : boosted.length,
+      leading: apiCounts.leading > 0 ? apiCounts.leading : leading.length,
+      advertised:
+        apiCounts.advertised > 0 ? apiCounts.advertised : advertised.length,
+      reserved: apiCounts.reserved > 0 ? apiCounts.reserved : reserved.length,
+      successFee:
+        apiCounts.successFee > 0 ? apiCounts.successFee : successFee.length,
+      listingFee:
+        apiCounts.listingFee > 0 ? apiCounts.listingFee : listingFee.length,
+      campaigns: counts.campaigns || 0,
+    };
+    finalCounts.totalActive =
+      finalCounts.boosted +
+      finalCounts.leading +
+      finalCounts.advertised +
+      finalCounts.reserved;
 
     const merged = {
       ...EMPTY_ANALYTICS,
@@ -349,27 +426,11 @@ async function _hydratePromoImpl() {
       reservedListings: reserved,
       successFeeDeals: successFee,
       listingFeeTransactions: listingFee,
-      counts: {
-        ...EMPTY_ANALYTICS.counts,
-        ...(data?.counts || {}),
-        boosted: boosted.length,
-        leading: leading.length,
-        advertised: advertised.length,
-        reserved: reserved.length,
-        successFee: successFee.length,
-        listingFee: listingFee.length,
-        totalActive:
-          boosted.length +
-          leading.length +
-          advertised.length +
-          reserved.length +
-          successFee.length +
-          listingFee.length,
-      },
+      counts: finalCounts,
     };
 
     if (typeof console !== "undefined") {
-      console.log("[Promotions] merged counts:", merged.counts);
+      console.log("[Promotions] final counts:", finalCounts);
     }
 
     writeJson(A_KEY, A_EV, merged);
@@ -527,7 +588,7 @@ export async function cancelPromotionAsync(
 }
 
 // ============================================================
-// HOOKS — MUHIMU: res.data moja kwa moja, sio localStorage
+// HOOKS
 // ============================================================
 export function usePromotions() {
   const [a, setA] = useState(null);
@@ -539,10 +600,8 @@ export function usePromotions() {
     (async () => {
       const res = await hydratePromotionsAnalyticsFromApi();
       if (alive && res?.ok && res.data) {
-        // MUHIMU: tumia res.data MOJA KWA MOJA
         setA(res.data);
       } else if (alive) {
-        // fallback kwa cache (kama ipo)
         const cached = readJson(A_KEY, null);
         if (cached) setA(cached);
       }
@@ -552,7 +611,6 @@ export function usePromotions() {
       else if (alive) setC(getCampaigns());
     })();
 
-    // Sikiliza events — lakini setA inatumia cache tu kama res.data haipo
     const sa = () => {
       const cached = readJson(A_KEY, null);
       if (cached) setA((prev) => prev || cached);
