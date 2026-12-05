@@ -8,6 +8,9 @@
 //   - Inafungua ticket husika + ina-scroll
 //   - Inahydrate tickets kwenye mount (na refresh kila 30s kama ipo wazi)
 //   - Badge ya "NEW" kwa tickets zisizo na assignment na zilizo OPEN
+//
+// IMETOLEWA:
+//   - SLA Overdue (badge, stats card, sorting, na store field)
 // ============================================================
 
 import React, { useState, useMemo, useRef, useEffect } from "react";
@@ -708,14 +711,6 @@ function TicketCard({
               >
                 {status?.label?.[lang] || ticket.status}
               </span>
-              {ticket.slaOverdue && (
-                <span
-                  style={{ background: "rgba(193,80,46,0.2)", color: COLORS.rust }}
-                  className="text-xs font-bold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap"
-                >
-                  <Clock size={12} className="inline -mt-0.5 mr-1" />{t("SLA IMEPITA", "SLA OVERDUE")}
-                </span>
-              )}
             </div>
 
             <p className="text-sm font-semibold truncate w-full">
@@ -1025,7 +1020,7 @@ function TicketCard({
 }
 
 // ============================================================
-// FEEDBACK CARD (haijabadilishwa — nakupa kwa ukamilifu)
+// FEEDBACK CARD
 // ============================================================
 function FeedbackCard({ item, lang }) {
   const t = (sw, en) => (lang === "sw" ? sw : en);
@@ -1352,15 +1347,14 @@ export default function SupportSection() {
     if (failed.length === 0) setBulkText("");
   };
 
-  // ── Ticket counts ──
+  // ── Ticket counts (SLA Overdue imeondolewa) ──
   const ticketCounts = useMemo(() => {
     const total = tickets.length;
     const open = tickets.filter((t) => t.status === "open").length;
     const inProgress = tickets.filter((t) => t.status === "in_progress").length;
     const resolved = tickets.filter((t) => t.status === "resolved").length;
     const closed = tickets.filter((t) => t.status === "closed").length;
-    const overdue = tickets.filter((t) => t.slaOverdue).length;
-    return { total, open, inProgress, resolved, closed, overdue };
+    return { total, open, inProgress, resolved, closed };
   }, [tickets]);
 
   const ticketCategoryCounts = useMemo(() => {
@@ -1399,8 +1393,6 @@ export default function SupportSection() {
     } else {
       const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
       result.sort((a, b) => {
-        if (a.slaOverdue && !b.slaOverdue) return -1;
-        if (!a.slaOverdue && b.slaOverdue) return 1;
         const aPrio = priorityOrder[a.priority] ?? 99;
         const bPrio = priorityOrder[b.priority] ?? 99;
         if (aPrio !== bPrio) return aPrio - bPrio;
@@ -1542,7 +1534,7 @@ export default function SupportSection() {
       {/* TAB: TICKETS */}
       {tab === "tickets" && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3 mb-5 w-full">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-5 w-full">
             <div style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }} className="rounded-xl border p-2.5 sm:p-3 min-w-0 w-full">
               <p className="text-xs font-semibold text-secondary uppercase truncate">{t("Zote", "Total")}</p>
               <p style={{ color: "var(--text-primary)" }} className="text-sm sm:text-base lg:text-lg font-bold mt-0.5 break-words">{ticketCounts.total}</p>
@@ -1558,10 +1550,6 @@ export default function SupportSection() {
             <div style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }} className="rounded-xl border p-2.5 sm:p-3 min-w-0 w-full">
               <p className="text-xs font-semibold text-secondary uppercase truncate">{t("Zimetatuliwa", "Resolved")}</p>
               <p className="text-sm sm:text-base lg:text-lg font-bold mt-0.5 break-words" style={{ color: COLORS.green }}>{ticketCounts.resolved}</p>
-            </div>
-            <div style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }} className="rounded-xl border p-2.5 sm:p-3 min-w-0 w-full col-span-2 sm:col-span-1">
-              <p className="text-xs font-semibold text-secondary uppercase truncate">{t("SLA Imepita", "SLA Overdue")}</p>
-              <p className="text-sm sm:text-base lg:text-lg font-bold mt-0.5 break-words" style={{ color: ticketCounts.overdue > 0 ? COLORS.rust : COLORS.green }}>{ticketCounts.overdue}</p>
             </div>
           </div>
 
