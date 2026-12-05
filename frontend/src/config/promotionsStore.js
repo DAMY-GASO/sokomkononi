@@ -3,12 +3,13 @@
 // promotionsStore.js — API-only
 //
 // KANUNI FINAL:
-//  1. Boost/Leading/Advertise → /banners/?type=...&active=true
-//  2. Uhifadhi → /bookings/ (bookings zilizofanyika)
-//  3. Listing Fee → IDADI ya mali zilizolipiwa (/transactions/?type=LISTING_FEE)
-//  4. Success Fee → IDADI ya mali zenye success fee (/transactions/?type=SUCCESS_FEE)
-//  5. Test data ("Report download", "test") inaondolewa
-//  6. Kiasi cha fedha (TZS) kinaonekana Overview/Reports — sio hapa
+//  1. Boost → /listings/?is_boosted=true (field: isBoosted/boostedUntil)
+//  2. Leading → /listings/ (field: isLeading/leadingUntil)
+//  3. Advertise → /banners/ (unganisha na listings kwa listingId)
+//  4. Uhifadhi → /bookings/ (404 kwa sasa — tutabadilisha endpoint)
+//  5. Success Fee → /transactions/?type=SUCCESS_FEE (IDADI)
+//  6. Listing Fee → /transactions/?type=LISTING_FEE (IDADI)
+//  7. Test data filter
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -94,7 +95,6 @@ function asList(data) {
 }
 
 function asCount(data) {
-  // Kwa transactions, tunahitaji COUNT tu (idadi), sio items
   if (data == null) return 0;
   if (typeof data === "number") return data;
   if (typeof data === "object") {
@@ -147,7 +147,7 @@ function normalizeType(v) {
 }
 
 // ============================================================
-// LISTING NORMALIZER
+// LISTING NORMALIZER — inasoma fields za landing page pia
 // ============================================================
 function normListing(raw, index = 0) {
   if (!raw) return null;
@@ -189,10 +189,18 @@ function normListing(raw, index = 0) {
       asString(raw.customer) ||
       "",
     amount: Number(raw.amount ?? raw.fee_amount ?? raw.total) || 0,
-    price: raw.price != null ? Number(raw.price) : null,
+    price:
+      raw.price != null
+        ? Number(raw.price)
+        : raw.listing?.price != null
+          ? Number(raw.listing.price)
+          : null,
     daysRemaining:
       Number(
-        raw.daysRemaining ?? raw.days_remaining ?? raw.days_left
+        raw.daysRemaining ??
+          raw.days_remaining ??
+          raw.days_left ??
+          raw.listing?.days_remaining
       ) || 0,
     date:
       raw.date ||
@@ -201,11 +209,15 @@ function normListing(raw, index = 0) {
       raw.paid_at ||
       raw.booking_date ||
       raw.reserved_at ||
+      raw.listing?.created_at ||
       null,
-    status: raw.status || "ACTIVE",
-    paused_by_admin: Boolean(raw.paused_by_admin || raw.pausedByAdmin),
+    status: raw.status || raw.listing?.status || "ACTIVE",
+    paused_by_admin: Boolean(
+      raw.paused_by_admin || raw.pausedByAdmin || raw.listing?.paused_by_admin
+    ),
     admin_note: asString(raw.admin_note),
-    active: raw.active !== false,
+    active:
+      raw.active !== false && raw.listing?.active !== false,
     promotionType:
       normalizeType(
         raw.promotionType ||
@@ -213,6 +225,29 @@ function normListing(raw, index = 0) {
           raw.banner_type ||
           raw.type
       ) || null,
+    // Fields za promotion kutoka listing yenyewe
+    isBoosted: Boolean(
+      raw.isBoosted || raw.is_boosted || raw.listing?.is_boosted
+    ),
+    isLeading: Boolean(
+      raw.isLeading ||
+        raw.is_leading ||
+        raw.is_featured ||
+        raw.listing?.is_leading ||
+        raw.listing?.is_featured
+    ),
+    boostedUntil:
+      raw.boostedUntil ||
+      raw.boosted_until ||
+      raw.boost_expires_at ||
+      raw.listing?.boosted_until ||
+      null,
+    leadingUntil:
+      raw.leadingUntil ||
+      raw.leading_until ||
+      raw.featured_until ||
+      raw.listing?.leading_until ||
+      null,
   };
 }
 
@@ -226,10 +261,6 @@ function normListingList(list, expectedType = null, { excludeTest = true } = {})
         const t = normalizeType(l.promotionType);
         if (expectedType === "RESERVATION") {
           if (t !== "RESERVATION" && t !== "BOOKING" && t !== "") return false;
-        } else if (expectedType === "SUCCESS_FEE") {
-          if (t !== "SUCCESS_FEE") return false;
-        } else if (expectedType === "LISTING_FEE") {
-          if (t !== "LISTING_FEE") return false;
         } else if (t !== expectedType) {
           return false;
         }
@@ -282,14 +313,87 @@ export function getCampaigns() {
 }
 
 // ============================================================
-// FALLBACK FETCHERS
+// FETCHERS — endpoints sahihi kutoka HomePage
 // ============================================================
-async function _tryEndpoints(urls) {
-  for (const url of urls) {
+async function _fetchBoosted() {
+  // Kutoka HomePage: mergeListingsFromApi({ is_boosted: true })
+  try {
+    const data = await api.get(
+      "/listings/?is_boosted=true&page_size=100&ordering=-created_at"
+    );
+    const list = asList(data);
+    return normListingList(list, null, { excludeTest: true }).filter(
+      (l) => l.isBoosted || l.boostedUntil
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchLeading() {
+  // Kutoka HomePage: isLeadingListing(l) kwenye liveListings
+  try {
+    const data = await api.get(
+      "/listings/?is_leading=true&page_size=100&ordering=-created_at"
+    );
+    const list = asList(data);
+    const filtered = normListingList(list, null, { excludeTest: true }).filter(
+      (l) => l.isLeading || l.leadingUntil
+    );
+    if (filtered.length > 0) return filtered;
+    // Fallback: chukua listings zote na ufilter
+    const data2 = await api.get("/listings/?page_size=200&ordering=-created_at");
+    return normListingList(asList(data2), null, { excludeTest: true }).filter(
+      (l) => l.isLeading || l.leadingUntil
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchAdvertised() {
+  // Kutoka HomePage: activeBanners (bannerAdsStore) → unganisha na liveListings
+  try {
+    const bannersData = await api.get("/banners/?active=true&page_size=100");
+    const banners = asList(bannersData);
+    if (banners.length === 0) return [];
+
+    const bannerListingIds = new Set(
+      banners
+        .filter((b) => b.listingId || b.listing_id)
+        .map((b) => String(b.listingId || b.listing_id))
+    );
+    if (bannerListingIds.size === 0) return [];
+
+    // Chukua listings zote
+    const listingsData = await api.get("/listings/?page_size=200");
+    const listings = asList(listingsData);
+
+    return listings
+      .filter((l) => bannerListingIds.has(String(l.id)))
+      .map((l, i) => normListing(l, i))
+      .filter(Boolean)
+      .filter((l) => !isTestData(l));
+  } catch {
+    return [];
+  }
+}
+
+async function _fetchReservations() {
+  // /bookings/ na /reservations/ = 404. Tafuta endpoint nyingine.
+  // Kwa sasa, jaribu /orders/ au /transactions/?type=RESERVATION
+  const candidates = [
+    "/orders/?type=RESERVATION&page_size=100",
+    "/transactions/?type=RESERVATION&page_size=100",
+    "/deals/?page_size=100",
+  ];
+  for (const url of candidates) {
     try {
       const data = await api.get(url);
       const list = asList(data);
-      if (list.length > 0) return list;
+      if (list.length > 0) {
+        return normListingList(list, "RESERVATION", { excludeTest: true });
+      }
     } catch {
       // jaribu inayofuata
     }
@@ -297,12 +401,24 @@ async function _tryEndpoints(urls) {
   return [];
 }
 
-async function _tryCount(urls) {
-  for (const url of urls) {
+async function _fetchSuccessFeeCount() {
+  // IDADI ya mali zenye success fee (sio kiasi)
+  // Filter test data kwa kuhesabu items zilizofilter
+  const candidates = [
+    "/transactions/?type=SUCCESS_FEE&page_size=100",
+    "/payments/?type=SUCCESS_FEE&page_size=100",
+  ];
+  for (const url of candidates) {
     try {
       const data = await api.get(url);
-      const count = asCount(data);
-      if (count > 0) return count;
+      const list = asList(data);
+      if (list.length > 0) {
+        const filtered = list
+          .map((raw, i) => normListing(raw, i))
+          .filter(Boolean)
+          .filter((l) => !isTestData(l));
+        return filtered.length;
+      }
     } catch {
       // jaribu inayofuata
     }
@@ -310,68 +426,35 @@ async function _tryCount(urls) {
   return 0;
 }
 
-const _fetchBoosted = async () => {
-  const list = await _tryEndpoints([
-    "/banners/?type=BOOST&active=true",
-    "/banners/?type=boost&active=true",
-    "/banners/?type=BOOST",
-  ]);
-  return normListingList(list, "BOOST");
-};
-
-const _fetchLeading = async () => {
-  const list = await _tryEndpoints([
-    "/banners/?type=LEADING&active=true",
-    "/banners/?type=leading&active=true",
-    "/banners/?type=LEADING",
-  ]);
-  return normListingList(list, "LEADING");
-};
-
-const _fetchAdvertise = async () => {
-  const list = await _tryEndpoints([
-    "/banners/?type=ADVERTISEMENT&active=true",
-    "/banners/?type=advertisement&active=true",
-    "/banners/?type=ADVERTISE&active=true",
-    "/banners/?type=ADVERTISEMENT",
-  ]);
-  return normListingList(list, "ADVERTISEMENT");
-};
-
-const _fetchReservations = async () => {
-  const list = await _tryEndpoints([
-    "/bookings/",
-    "/bookings/?status=ACTIVE",
-    "/reservations/",
-    "/reservations/?status=ACTIVE",
-  ]);
-  return normListingList(list, "RESERVATION", { excludeTest: true });
-};
-
-// Success Fee — IDADI ya mali zenye success fee (sio kiasi)
-const _fetchSuccessFeeCount = async () => {
-  return _tryCount([
-    "/transactions/?type=SUCCESS_FEE&count_only=true",
-    "/transactions/?type=SUCCESS_FEE",
-    "/payments/?type=SUCCESS_FEE",
-  ]);
-};
-
-// Listing Fee — IDADI ya mali zilizolipiwa listing fee (sio kiasi)
-const _fetchListingFeeCount = async () => {
-  return _tryCount([
-    "/transactions/?type=LISTING_FEE&count_only=true",
-    "/transactions/?type=LISTING_FEE",
-    "/payments/?type=LISTING_FEE",
-  ]);
-};
+async function _fetchListingFeeCount() {
+  // IDADI ya mali zilizolipiwa listing fee (sio kiasi)
+  const candidates = [
+    "/transactions/?type=LISTING_FEE&page_size=100",
+    "/payments/?type=LISTING_FEE&page_size=100",
+  ];
+  for (const url of candidates) {
+    try {
+      const data = await api.get(url);
+      const list = asList(data);
+      if (list.length > 0) {
+        const filtered = list
+          .map((raw, i) => normListing(raw, i))
+          .filter(Boolean)
+          .filter((l) => !isTestData(l));
+        return filtered.length;
+      }
+    } catch {
+      // jaribu inayofuata
+    }
+  }
+  return 0;
+}
 
 // ============================================================
 // HYDRATE — ANALYTICS
 // ============================================================
 async function _hydratePromoImpl() {
   try {
-    // ===== HATUA 1: chukua banners + bookings + counts =====
     const [
       boosted,
       leading,
@@ -382,7 +465,7 @@ async function _hydratePromoImpl() {
     ] = await Promise.all([
       _fetchBoosted(),
       _fetchLeading(),
-      _fetchAdvertise(),
+      _fetchAdvertised(),
       _fetchReservations(),
       _fetchSuccessFeeCount(),
       _fetchListingFeeCount(),
@@ -399,7 +482,6 @@ async function _hydratePromoImpl() {
       });
     }
 
-    // ===== HATUA 2: campaigns count =====
     let campaignsCount = 0;
     try {
       const data = await promotionsApi.analytics();
@@ -414,7 +496,6 @@ async function _hydratePromoImpl() {
       leadingListings: leading,
       advertisedListings: advertised,
       reservedListings: reserved,
-      // Kwa success fee & listing fee — tunahifadhi items tupu (tunaonyesha count tu)
       successFeeDeals: [],
       listingFeeTransactions: [],
       counts: {
@@ -422,7 +503,6 @@ async function _hydratePromoImpl() {
         leading: leading.length,
         advertised: advertised.length,
         reserved: reserved.length,
-        // IDADI ya mali zenye success fee / listing fee (sio kiasi cha fedha)
         successFee: successFeeCount,
         listingFee: listingFeeCount,
         campaigns: campaignsCount,
