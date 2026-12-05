@@ -2,16 +2,16 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL v9:
+// KANUNI FINAL v10:
 //  1. Boost → /listings/?is_boosted=true
 //  2. Leading → /listings/ filter leadingUntil > now
 //  3. Advertised → /banners/ filter expiresAt > now
 //  4. Uhifadhi → /transactions/?type=RESERVATION
 //  5. Success Fee → IDADI ya mali zenye success fee
-//     (filter: date >= SUCCESS_FEE_CUTOFF)
+//     (filter: test data + ID blacklist)
 //  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
-//     (filter: date >= LISTING_FEE_CUTOFF)
-//  7. Test data filter
+//     (filter: test data + ID blacklist + cutoff)
+//  7. ID blacklist: LEGACY_LISTING_FEE_IDS = [10]
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -25,10 +25,25 @@ const C_EV = "sokomkononi:campaigns-updated";
 // ============================================================
 // CUTOFF DATES — data za zamani zinaondolewa
 // Badilisha tarehe hizi kulingana na mahitaji yako.
-// Data zilizoandikwa KABLA ya tarehe hizi hazitahesabiwa.
 // ============================================================
 const LISTING_FEE_CUTOFF = "2025-12-01T00:00:00Z";
 const SUCCESS_FEE_CUTOFF = "2025-12-01T00:00:00Z";
+
+// ============================================================
+// BLACKLIST — data za zamani zinazoondolewa kwa ID
+// Listing fee ID 10 ni data ya zamani (production test)
+// ============================================================
+const LEGACY_LISTING_FEE_IDS = [10];
+
+const LEGACY_SUCCESS_FEE_IDS = [
+  // Weka ID za success fee za zamani hapa (kama unataka)
+  // Mfano: 5, 7, 8, 13, 16, 18, 19
+];
+
+// ============================================================
+// LEGACY STATUSES — status ambazo hazitahesabiwa
+// ============================================================
+const LEGACY_STATUSES = ["LEGACY", "TEST", "ARCHIVED", "DELETED", "CANCELLED"];
 
 const EMPTY_ANALYTICS = {
   boostedListings: [],
@@ -68,22 +83,35 @@ function isTestData(item) {
 }
 
 // ============================================================
-// CUTOFF FILTER — ondoa data za zamani
+// LEGACY STATUS FILTER
+// ============================================================
+function isLegacyStatus(item) {
+  const status = String(item?.status || "").toUpperCase();
+  return LEGACY_STATUSES.includes(status);
+}
+
+// ============================================================
+// CUTOFF FILTER — ondoa data za zamani kwa tarehe
 // ============================================================
 function isAfterCutoff(item, cutoffIso) {
   if (!cutoffIso) return true;
   const cutoff = new Date(cutoffIso).getTime();
   if (Number.isNaN(cutoff)) return true;
 
-  // Jaribu fields mbalimbali za tarehe
   const dateStr =
     item?.date ||
     item?.created_at ||
     item?.createdAt ||
     item?.paid_at ||
     item?.transaction_date ||
+    item?.timestamp ||
+    item?.time ||
+    item?.completed_at ||
+    item?.processed_at ||
+    item?.updated_at ||
+    item?.updatedAt ||
     null;
-  if (!dateStr) return true; // kama haina tarehe, tunaikubali (haiwezi ku-filter)
+  if (!dateStr) return true; // haina tarehe — tunaikubali (haiwezi ku-filter kwa tarehe)
 
   const t = new Date(dateStr).getTime();
   if (Number.isNaN(t)) return true;
@@ -248,6 +276,12 @@ function normListing(raw, index = 0) {
       raw.createdAt ||
       raw.paid_at ||
       raw.transaction_date ||
+      raw.timestamp ||
+      raw.time ||
+      raw.completed_at ||
+      raw.processed_at ||
+      raw.updated_at ||
+      raw.updatedAt ||
       raw.booking_date ||
       raw.reserved_at ||
       raw.listing?.created_at ||
@@ -454,7 +488,7 @@ async function _fetchReservations() {
 }
 
 // ============================================================
-// SUCCESS FEE COUNT — filter cutoff + test data
+// SUCCESS FEE COUNT — filter cutoff + test data + ID blacklist
 // ============================================================
 async function _fetchSuccessFeeCount() {
   const candidates = [
@@ -470,22 +504,29 @@ async function _fetchSuccessFeeCount() {
           .map((raw, i) => normListing(raw, i))
           .filter(Boolean)
           .filter((l) => !isTestData(l))
-          // MUHIMU: ondoa data za zamani (kabla ya cutoff)
-          .filter((l) => isAfterCutoff(l, SUCCESS_FEE_CUTOFF));
+          .filter((l) => !isLegacyStatus(l))
+          .filter((l) => isAfterCutoff(l, SUCCESS_FEE_CUTOFF))
+          // MUHIMU: ondoa kwa ID blacklist
+          .filter((l) => !LEGACY_SUCCESS_FEE_IDS.includes(Number(l.id)));
 
         if (typeof console !== "undefined") {
           console.log(
             "[Promotions] _fetchSuccessFeeCount:",
             url,
             "total:", list.length,
-            "filtered:", filtered.length
+            "filtered:", filtered.length,
+            "blacklist:", LEGACY_SUCCESS_FEE_IDS
           );
         }
         return filtered.length;
       }
     } catch (err) {
       if (typeof console !== "undefined") {
-        console.log("[Promotions] _fetchSuccessFeeCount error:", url, err?.message);
+        console.log(
+          "[Promotions] _fetchSuccessFeeCount error:",
+          url,
+          err?.message
+        );
       }
     }
   }
@@ -493,7 +534,7 @@ async function _fetchSuccessFeeCount() {
 }
 
 // ============================================================
-// LISTING FEE COUNT — filter cutoff + test data
+// LISTING FEE COUNT — filter cutoff + test data + ID blacklist
 // ============================================================
 async function _fetchListingFeeCount() {
   const candidates = [
@@ -509,8 +550,10 @@ async function _fetchListingFeeCount() {
           .map((raw, i) => normListing(raw, i))
           .filter(Boolean)
           .filter((l) => !isTestData(l))
-          // MUHIMU: ondoa data za zamani (kabla ya cutoff)
-          .filter((l) => isAfterCutoff(l, LISTING_FEE_CUTOFF));
+          .filter((l) => !isLegacyStatus(l))
+          .filter((l) => isAfterCutoff(l, LISTING_FEE_CUTOFF))
+          // MUHIMU: ondoa kwa ID blacklist (ID 10 ni data ya zamani)
+          .filter((l) => !LEGACY_LISTING_FEE_IDS.includes(Number(l.id)));
 
         if (typeof console !== "undefined") {
           console.log(
@@ -518,7 +561,7 @@ async function _fetchListingFeeCount() {
             url,
             "total:", list.length,
             "filtered:", filtered.length,
-            "cutoff:", LISTING_FEE_CUTOFF
+            "blacklist:", LEGACY_LISTING_FEE_IDS
           );
           if (list.length > 0) {
             console.log(
@@ -527,6 +570,8 @@ async function _fetchListingFeeCount() {
                 id: r.id,
                 title: r.title,
                 date: r.date || r.created_at || r.createdAt,
+                status: r.status,
+                isBlacklisted: LEGACY_LISTING_FEE_IDS.includes(Number(r.id)),
               }))
             );
           }
@@ -535,7 +580,11 @@ async function _fetchListingFeeCount() {
       }
     } catch (err) {
       if (typeof console !== "undefined") {
-        console.log("[Promotions] _fetchListingFeeCount error:", url, err?.message);
+        console.log(
+          "[Promotions] _fetchListingFeeCount error:",
+          url,
+          err?.message
+        );
       }
     }
   }
