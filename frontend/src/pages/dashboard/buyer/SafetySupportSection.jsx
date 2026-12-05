@@ -112,7 +112,7 @@ const BUYER_TIPS = [
   { sw: "Kutana sehemu za wazi, wakati wa mchana.", en: "Meet in public places, during daylight." },
   { sw: "Usilipe kabla ya kuona mali na hati zake.", en: "Never pay before viewing the property and its documents." },
   { sw: "Tumia Deal Room yetu — mazungumzo yote yanahifadhiwa.", en: "Use our Deal Room — all conversations are recorded." },
-  { sw: "Kuwa makini na bei ndogo kupita kiasi  au muuzaji anayekuharakisha.", en: "Be careful with prices that look too low or a seller who rushes you." },
+  { sw: "Kuwa makini na bei ndogo kupita kiasi au muuzaji anayekuharakisha.", en: "Be careful with prices that look too low or a seller who rushes you." },
 ];
 
 const SELLER_TIPS = [
@@ -120,7 +120,7 @@ const SELLER_TIPS = [
   { sw: "Tumia Deal Room kwa mazungumzo yote — usihamie WhatsApp haraka.", en: "Use the Deal Room for all conversations — don't move to WhatsApp too quickly." },
   { sw: "Usikabidhi mali hadi malipo yathibitishwe rasmi.", en: "Never hand over the property until payment is officially confirmed." },
   { sw: "Ripoti mnunuzi yeyote anayekataa kutumia jukwaa au kutoa malipo ya nje.", en: "Report any buyer who refuses to use the platform or offers off-platform payments." },
-  { sw: "Usitume pesa kwa mnunuzi kwa sababu yoyote ("kurudishiwa", "ada ya usafiri.", en: "Never send money to a buyer for any reason ("refunds","transport fees." },
+  { sw: "Usitume pesa kwa mnunuzi kwa sababu yoyote ('kurudishiwa', 'ada ya usafiri').", en: "Never send money to a buyer for any reason ('refunds', 'transport fees')." },
 ];
 
 // ============================================================
