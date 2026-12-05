@@ -681,7 +681,7 @@ export default function LeadingSasa({
     <div style={{ background: COLORS.sand, minHeight: "600px" }} className="w-full p-4 sm:p-6">
       <div className="max-w-2xl mx-auto">
         <div className="mb-6 text-center">
-          <h1 className="h-title">{t("Ada ya Kipaumbele", "Leading Fee")}</h1>
+          <h1 className="h-title">{t("Kuwa Kipaumbele", "Get priority")}</h1>
           <p className="text-secondary text-sm mt-2 max-w-xl mx-auto">
             {t(
               "Pandisha bidhaa yako JUU kabisa ya matokeo ya utafutaji.",
