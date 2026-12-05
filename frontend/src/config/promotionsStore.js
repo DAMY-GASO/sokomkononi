@@ -1,15 +1,13 @@
 // src/config/promotionsStore.js
 // ============================================================
-// promotionsStore.js — API-only via /api/banners/
+// promotionsStore.js — API-only
 //
-// Marekebisho:
-//  - asString helper — inashughulikia object {id,name,email} → string
-//    (fix ya React error #31)
-//  - normListing imeboreshwa kutumia asString kwa fields zote
-//  - Fallback fetchers kwa kila aina ya promotion
-//  - Reservations fallback inajaribu endpoints mbalimbali (404 fix)
-//  - Debug logs zenye JSON.stringify ili kuona muundo kamili
-//  - counts recomputed kutoka lists halisi
+// Fixes:
+//  - usePromotions() inasoma data MOJA KWA MOJA kutoka API
+//    (haitegemei localStorage — Tracking Prevention fix)
+//  - normListing ina fallback id (haiondoi items)
+//  - writeJson ina try/catch (storage blocked safe)
+//  - Debug logs za raw vs normalized counts
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -46,8 +44,7 @@ function readJson(key, fb) {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fb;
-    const p = JSON.parse(raw);
-    return p ?? fb;
+    return JSON.parse(raw) ?? fb;
   } catch {
     return fb;
   }
@@ -59,13 +56,10 @@ function writeJson(key, ev, v) {
     window.localStorage.setItem(key, JSON.stringify(v));
     window.dispatchEvent(new Event(ev));
   } catch {
-    // Tracking prevention / storage blocked — puuza
+    // Storage blocked — puuza
   }
 }
 
-// ============================================================
-// HELPERS
-// ============================================================
 function asList(data) {
   if (Array.isArray(data)) return data;
   if (!data || typeof data !== "object") return [];
@@ -75,8 +69,6 @@ function asList(data) {
   return [];
 }
 
-// Muhimu: toa string kutoka object au string
-// Inashughulikia {id, name, email} → name
 function asString(v) {
   if (v == null) return "";
   if (typeof v === "string") return v;
@@ -99,10 +91,18 @@ function asString(v) {
 // ============================================================
 // LISTING NORMALIZERS
 // ============================================================
-function normListing(raw) {
+function normListing(raw, index = 0) {
   if (!raw) return null;
+  const id =
+    raw.id ??
+    raw.promotion_id ??
+    raw.banner_id ??
+    raw.transaction_id ??
+    raw.uuid ??
+    raw.pk ??
+    `tmp-${index}`;
   return {
-    id: raw.id ?? raw.promotion_id ?? raw.banner_id ?? raw.transaction_id,
+    id,
     listingId: raw.listingId ?? raw.listing_id ?? raw.listing?.id ?? null,
     title:
       asString(raw.title) ||
@@ -110,9 +110,7 @@ function normListing(raw) {
       asString(raw.listing?.title) ||
       "",
     category:
-      asString(raw.category) ||
-      asString(raw.listing?.category) ||
-      "",
+      asString(raw.category) || asString(raw.listing?.category) || "",
     seller_name:
       asString(raw.seller_name) ||
       asString(raw.seller) ||
@@ -126,7 +124,9 @@ function normListing(raw) {
     amount: Number(raw.amount ?? raw.fee_amount ?? raw.total) || 0,
     price: raw.price != null ? Number(raw.price) : null,
     daysRemaining:
-      Number(raw.daysRemaining ?? raw.days_remaining ?? raw.days_left) || 0,
+      Number(
+        raw.daysRemaining ?? raw.days_remaining ?? raw.days_left
+      ) || 0,
     date:
       raw.date || raw.created_at || raw.createdAt || raw.paid_at || null,
     status: raw.status || "ACTIVE",
@@ -140,7 +140,9 @@ function normListing(raw) {
 
 function normListingList(list) {
   if (!Array.isArray(list)) return [];
-  return list.map(normListing).filter(Boolean);
+  return list
+    .map((raw, i) => normListing(raw, i))
+    .filter(Boolean);
 }
 
 // ============================================================
@@ -201,37 +203,33 @@ async function _tryEndpoints(urls) {
   return [];
 }
 
-async function _fetchBoostedFallback() {
-  return _tryEndpoints([
+const _fetchBoostedFallback = () =>
+  _tryEndpoints([
     "/banners/?type=BOOST&active=true",
     "/banners/?type=boost&active=true",
     "/banners/?type=BOOST",
     "/promotions/?type=BOOST&active=true",
   ]);
-}
 
-async function _fetchLeadingFallback() {
-  return _tryEndpoints([
+const _fetchLeadingFallback = () =>
+  _tryEndpoints([
     "/banners/?type=LEADING&active=true",
     "/banners/?type=leading&active=true",
     "/banners/?type=LEADING",
     "/promotions/?type=LEADING&active=true",
   ]);
-}
 
-async function _fetchAdvertiseFallback() {
-  return _tryEndpoints([
+const _fetchAdvertiseFallback = () =>
+  _tryEndpoints([
     "/banners/?type=ADVERTISEMENT&active=true",
     "/banners/?type=advertisement&active=true",
     "/banners/?type=ADVERTISE&active=true",
     "/banners/?type=ADVERTISEMENT",
     "/promotions/?type=ADVERTISEMENT&active=true",
   ]);
-}
 
-async function _fetchReservationsFallback() {
-  // /reservations/ inarudisha 404 — jaribu endpoints nyingine
-  return _tryEndpoints([
+const _fetchReservationsFallback = () =>
+  _tryEndpoints([
     "/banners/?type=RESERVATION&active=true",
     "/banners/?type=RESERVED&active=true",
     "/banners/?type=reservation",
@@ -239,23 +237,20 @@ async function _fetchReservationsFallback() {
     "/reservations/?status=ACTIVE",
     "/reservations/",
   ]);
-}
 
-async function _fetchSuccessFeeFallback() {
-  return _tryEndpoints([
+const _fetchSuccessFeeFallback = () =>
+  _tryEndpoints([
     "/transactions/?type=SUCCESS_FEE",
     "/transactions/?type=success_fee",
     "/payments/?type=SUCCESS_FEE",
   ]);
-}
 
-async function _fetchListingFeeFallback() {
-  return _tryEndpoints([
+const _fetchListingFeeFallback = () =>
+  _tryEndpoints([
     "/transactions/?type=LISTING_FEE",
     "/transactions/?type=listing_fee",
     "/payments/?type=LISTING_FEE",
   ]);
-}
 
 // ============================================================
 // HYDRATE — ANALYTICS
@@ -265,8 +260,27 @@ async function _hydratePromoImpl() {
     const data = await promotionsApi.analytics();
 
     if (typeof console !== "undefined") {
-      console.log("[Promotions] analytics raw:", JSON.stringify(data, null, 2));
+      console.log(
+        "[Promotions] analytics raw:",
+        JSON.stringify(data, null, 2)
+      );
       console.log("[Promotions] keys:", Object.keys(data || {}));
+
+      const rawLeading =
+        data?.leadingListings || data?.leading_listings;
+      const rawAdvertised =
+        data?.advertisedListings || data?.advertised_listings;
+
+      console.log(
+        "[Promotions] RAW leading:",
+        Array.isArray(rawLeading) ? rawLeading.length : "not-array",
+        rawLeading
+      );
+      console.log(
+        "[Promotions] RAW advertised:",
+        Array.isArray(rawAdvertised) ? rawAdvertised.length : "not-array",
+        rawAdvertised
+      );
     }
 
     let boosted = normListingList(
@@ -288,8 +302,15 @@ async function _hydratePromoImpl() {
       data?.listingFeeTransactions || data?.listing_fee_transactions
     );
 
-    if (typeof console !== "undefined" && boosted.length > 0) {
-      console.log("[Promotions] boosted sample:", boosted[0]);
+    if (typeof console !== "undefined") {
+      console.log("[Promotions] NORMALIZED counts:", {
+        boosted: boosted.length,
+        leading: leading.length,
+        advertised: advertised.length,
+        reserved: reserved.length,
+        successFee: successFee.length,
+        listingFee: listingFee.length,
+      });
     }
 
     const needBoost = boosted.length === 0;
@@ -339,9 +360,6 @@ async function _hydratePromoImpl() {
           successFee: fbSuccess.length,
           listingFee: fbListing.length,
         });
-        if (fbBoost.length > 0) {
-          console.log("[Promotions] fallback boosted sample:", fbBoost[0]);
-        }
       }
     }
 
@@ -406,7 +424,7 @@ export async function hydrateCampaignsFromApi() {
     const list = asList(data);
     const normalized = list.map(normCampaign).filter(Boolean);
     writeJson(C_KEY, C_EV, normalized);
-    return { ok: true, count: normalized.length };
+    return { ok: true, count: normalized.length, data: normalized };
   } catch (err) {
     return { ok: false, error: err };
   }
@@ -484,12 +502,11 @@ export async function toggleCampaignAsync(id) {
 }
 
 // ============================================================
-// PROMOTION ADMIN ACTIONS — pause / resume / cancel
+// PROMOTION ADMIN ACTIONS
 // ============================================================
 export async function pausePromotionAsync(type, id, reason = "") {
-  if (!type || !id) {
+  if (!type || !id)
     return { ok: false, error: new Error("type + id required") };
-  }
   try {
     const res = await promotionsApi.admin.pause(type, id, reason);
     await hydratePromotionsAnalyticsFromApi();
@@ -500,9 +517,8 @@ export async function pausePromotionAsync(type, id, reason = "") {
 }
 
 export async function resumePromotionAsync(type, id, note = "") {
-  if (!type || !id) {
+  if (!type || !id)
     return { ok: false, error: new Error("type + id required") };
-  }
   try {
     const res = await promotionsApi.admin.resume(type, id, note);
     await hydratePromotionsAnalyticsFromApi();
@@ -518,9 +534,8 @@ export async function cancelPromotionAsync(
   reason = "",
   refund = false
 ) {
-  if (!type || !id) {
+  if (!type || !id)
     return { ok: false, error: new Error("type + id required") };
-  }
   try {
     const res = await promotionsApi.admin.cancel(type, id, reason, refund);
     await hydratePromotionsAnalyticsFromApi();
@@ -534,14 +549,25 @@ export async function cancelPromotionAsync(
 // HOOKS
 // ============================================================
 export function usePromotions() {
-  const [a, setA] = useState(() => readJson(A_KEY, null));
-  const [c, setC] = useState(() => getCampaigns());
+  const [a, setA] = useState(null);
+  const [c, setC] = useState([]);
 
   useEffect(() => {
-    hydratePromotionsAnalyticsFromApi();
-    hydrateCampaignsFromApi();
+    let alive = true;
 
-    const sa = () => setA(readJson(A_KEY, null));
+    (async () => {
+      const res = await hydratePromotionsAnalyticsFromApi();
+      if (alive && res?.ok && res.data) setA(res.data);
+
+      const cRes = await hydrateCampaignsFromApi();
+      if (alive && cRes?.ok && cRes.data) setC(cRes.data);
+      else if (alive) setC(getCampaigns());
+    })();
+
+    const sa = () => {
+      const cached = readJson(A_KEY, null);
+      if (cached) setA(cached);
+    };
     const sc = () => setC(getCampaigns());
 
     window.addEventListener("storage", sa);
@@ -550,6 +576,7 @@ export function usePromotions() {
     window.addEventListener(C_EV, sc);
 
     return () => {
+      alive = false;
       window.removeEventListener("storage", sa);
       window.removeEventListener(A_EV, sa);
       window.removeEventListener("storage", sc);
@@ -558,7 +585,9 @@ export function usePromotions() {
   }, []);
 
   const base =
-    a && typeof a === "object" ? { ...EMPTY_ANALYTICS, ...a } : EMPTY_ANALYTICS;
+    a && typeof a === "object"
+      ? { ...EMPTY_ANALYTICS, ...a }
+      : EMPTY_ANALYTICS;
 
   return { ...base, campaigns: c, source: a ? "api" : "empty" };
 }
@@ -567,11 +596,17 @@ export function useCampaigns() {
   const [list, setList] = useState(() => getCampaigns());
 
   useEffect(() => {
-    hydrateCampaignsFromApi();
+    let alive = true;
+    (async () => {
+      const res = await hydrateCampaignsFromApi();
+      if (alive && res?.ok && res.data) setList(res.data);
+    })();
+
     const sync = () => setList(getCampaigns());
     window.addEventListener("storage", sync);
     window.addEventListener(C_EV, sync);
     return () => {
+      alive = false;
       window.removeEventListener("storage", sync);
       window.removeEventListener(C_EV, sync);
     };
