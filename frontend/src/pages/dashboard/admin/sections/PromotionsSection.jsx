@@ -1,17 +1,12 @@
 // ============================================================
 // PromotionsSection.jsx
-// Admin — Promotions Dashboard (boosted, leading, advertised,
-// reserved, success fee, listing fee, campaigns).
+// Admin — Promotions Dashboard
 //
 // Marekebisho:
-//  - PromotionCard ina pause/resume/cancel buttons
-//  - Modal ya confirmation (pause/resume/cancel + refund option)
-//  - Admin anaweza kusimamisha promotion kama kuna mkanganyiko
-//  - isPaused prop inaonyesha "IMESIMAMISHWA" badge
-//  - actionBusy inazuia double-click
-//  - Cancel modal inaonyesha refund preview
-//  - "Revenue by Type" IMEONDOLEWA — mapato yako Overview
-//  - MPYA: Refresh button ya kupakua data halisi kutoka API
+//  - Guards za typeof === "string" kwenye render zote
+//    (fix ya React error #31 — object {id,name,email})
+//  - Refresh button ya kupakua data halisi kutoka API
+//  - pause/resume/cancel + modal ya confirmation + refund option
 // ============================================================
 
 import React, { useState } from "react";
@@ -36,7 +31,10 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { COLORS, formatTZS, timeAgo } from "../shared/constants.js";
-import { getCategory, getCategoryIcon } from "../../../../config/categoriesStore.js";
+import {
+  getCategory,
+  getCategoryIcon,
+} from "../../../../config/categoriesStore.js";
 import SectionHeader from "../shared/SectionHeader.jsx";
 import { useLanguage } from "../../../../context/LanguageContext.jsx";
 import {
@@ -52,8 +50,12 @@ import {
 import { useRefunds } from "../../../../config/refundsStore.js";
 import { CHART } from "../shared/chartColors.js";
 
+// Helper — hakikisha ni string
+const safeStr = (v, fb = "—") =>
+  typeof v === "string" && v.trim() ? v : fb;
+
 // ============================================================
-// PROMOTION TYPE CONFIG — REVENUE TYPES ZOTE 6
+// PROMOTION TYPE CONFIG
 // ============================================================
 const PROMO_TYPES = {
   boost: {
@@ -101,7 +103,7 @@ const PROMO_TYPES = {
 };
 
 // ============================================================
-// REFUND TRACKING — unganisha refundsStore na promotions
+// REFUND TRACKING
 // ============================================================
 const REFUND_TYPE_ALIASES = {
   boost: "boost",
@@ -126,14 +128,34 @@ function refundKey(type, id) {
 }
 
 const REFUND_STATUS_META = {
-  PENDING: { sw: "Refund: Haijalipwa", en: "Refund: Not Paid", bg: "rgba(254,164,6,0.16)", fg: COLORS.goldText },
-  PROCESSING: { sw: "Refund: Inaendelea", en: "Refund: Processing", bg: "rgba(0,98,253,0.12)", fg: COLORS.royal },
-  COMPLETED: { sw: "Refund: Imelipwa", en: "Refund: Paid", bg: "rgba(47,109,79,0.14)", fg: COLORS.green },
-  FAILED: { sw: "Refund: Imeshindwa", en: "Refund: Failed", bg: "rgba(193,80,46,0.14)", fg: COLORS.rust },
+  PENDING: {
+    sw: "Refund: Haijalipwa",
+    en: "Refund: Not Paid",
+    bg: "rgba(254,164,6,0.16)",
+    fg: COLORS.goldText,
+  },
+  PROCESSING: {
+    sw: "Refund: Inaendelea",
+    en: "Refund: Processing",
+    bg: "rgba(0,98,253,0.12)",
+    fg: COLORS.royal,
+  },
+  COMPLETED: {
+    sw: "Refund: Imelipwa",
+    en: "Refund: Paid",
+    bg: "rgba(47,109,79,0.14)",
+    fg: COLORS.green,
+  },
+  FAILED: {
+    sw: "Refund: Imeshindwa",
+    en: "Refund: Failed",
+    bg: "rgba(193,80,46,0.14)",
+    fg: COLORS.rust,
+  },
 };
 
 // ============================================================
-// PROMOTION CARD — na pause/resume/cancel
+// PROMOTION CARD
 // ============================================================
 function PromotionCard({
   listing,
@@ -205,12 +227,18 @@ function PromotionCard({
                   color: REFUND_STATUS_META[refund.status].fg,
                 }}
                 className="text-xs font-bold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap"
-                title={refund.amountPaid != null ? formatTZS(refund.amountPaid) : undefined}
+                title={
+                  refund.amountPaid != null
+                    ? formatTZS(refund.amountPaid)
+                    : undefined
+                }
               >
                 {lang === "sw"
                   ? REFUND_STATUS_META[refund.status].sw
                   : REFUND_STATUS_META[refund.status].en}
-                {refund.amountPaid != null ? ` · ${formatTZS(refund.amountPaid)}` : ""}
+                {refund.amountPaid != null
+                  ? ` · ${formatTZS(refund.amountPaid)}`
+                  : ""}
               </span>
             )}
             {isUrgent && !isPaused && (
@@ -227,7 +255,7 @@ function PromotionCard({
           </div>
 
           <p className="text-sm font-semibold text-primary truncate w-full">
-            {listing.title}
+            {safeStr(listing.title)}
           </p>
 
           <div className="flex items-center gap-2 text-xs text-secondary mt-0.5 flex-wrap">
@@ -235,7 +263,7 @@ function PromotionCard({
               <>
                 <span className="flex items-center gap-1 min-w-0">
                   <CatIcon size={12} className="shrink-0" />
-                  <span className="truncate">{catLabel}</span>
+                  <span className="truncate">{safeStr(catLabel)}</span>
                 </span>
                 <span className="text-muted shrink-0">•</span>
               </>
@@ -249,15 +277,16 @@ function PromotionCard({
           </div>
 
           <p className="text-xs text-muted mt-1 truncate w-full">
-            {t("Muuzaji", "Seller")}:{" "}
-            {listing.seller_name || listing.seller || listing.user_name || "—"}
+            {t("Muuzaji", "Seller")}: {safeStr(listing.seller_name)}
           </p>
         </div>
 
         {listing.daysRemaining != null && !isPaused && (
           <div className="text-right shrink-0">
             <p
-              style={{ color: isUrgent ? COLORS.rust : "var(--text-primary)" }}
+              style={{
+                color: isUrgent ? COLORS.rust : "var(--text-primary)",
+              }}
               className="text-sm font-bold"
             >
               {listing.daysRemaining}d
@@ -352,9 +381,22 @@ function CampaignCard({ campaign, lang, onEdit, onRemove, isBusy }) {
         ? { label: t("Imeisha", "Expired"), color: COLORS.rust }
         : { label: t("Imezimwa", "Inactive"), color: COLORS.night };
 
+  const nameLabel =
+    typeof campaign.name?.[lang] === "string"
+      ? campaign.name[lang]
+      : safeStr(campaign.name?.sw);
+
+  const descLabel =
+    typeof campaign.description?.[lang] === "string"
+      ? campaign.description[lang]
+      : "";
+
   return (
     <div
-      style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }}
+      style={{
+        borderColor: COLORS.sandLine,
+        background: "rgb(var(--c-card))",
+      }}
       className="rounded-xl border p-3 sm:p-4 w-full max-w-full min-w-0 overflow-hidden"
     >
       <div className="flex items-start justify-between gap-3 w-full min-w-0">
@@ -389,11 +431,11 @@ function CampaignCard({ campaign, lang, onEdit, onRemove, isBusy }) {
               )}
             </div>
             <p className="text-sm font-semibold text-primary truncate w-full">
-              {campaign.name?.[lang] || campaign.name?.sw}
+              {nameLabel}
             </p>
-            {campaign.description?.[lang] && (
+            {descLabel && (
               <p className="text-xs text-secondary mt-0.5 line-clamp-2 break-words">
-                {campaign.description[lang]}
+                {descLabel}
               </p>
             )}
             <p className="text-xs text-muted mt-1 flex items-center gap-1 flex-wrap w-full">
@@ -458,12 +500,18 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
     { key: "ALL", label: t("Zote", "All") },
     { key: "BOOST", label: t("Boost Pekee", "Boost Only") },
     { key: "LEADING", label: t("Leading Pekee", "Leading Only") },
-    { key: "ADVERTISEMENT", label: t("Matangazo Pekee", "Advertisements Only") },
+    {
+      key: "ADVERTISEMENT",
+      label: t("Matangazo Pekee", "Advertisements Only"),
+    },
   ];
 
   return (
     <div
-      style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }}
+      style={{
+        borderColor: COLORS.sandLine,
+        background: "rgb(var(--c-card))",
+      }}
       className="rounded-xl border p-3 sm:p-4 flex flex-col gap-3 w-full max-w-full min-w-0 overflow-hidden"
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full min-w-0">
@@ -474,7 +522,10 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
           <input
             value={form.name?.sw || ""}
             onChange={(e) =>
-              setForm({ ...form, name: { ...form.name, sw: e.target.value } })
+              setForm({
+                ...form,
+                name: { ...form.name, sw: e.target.value },
+              })
             }
             disabled={saving}
             className="w-full max-w-full border border-hairline rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-gold disabled:opacity-50"
@@ -487,7 +538,10 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
           <input
             value={form.name?.en || ""}
             onChange={(e) =>
-              setForm({ ...form, name: { ...form.name, en: e.target.value } })
+              setForm({
+                ...form,
+                name: { ...form.name, en: e.target.value },
+              })
             }
             disabled={saving}
             className="w-full max-w-full border border-hairline rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-gold disabled:opacity-50"
@@ -505,7 +559,10 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
             onChange={(e) =>
               setForm({
                 ...form,
-                description: { ...form.description, sw: e.target.value },
+                description: {
+                  ...form.description,
+                  sw: e.target.value,
+                },
               })
             }
             rows={2}
@@ -522,7 +579,10 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
             onChange={(e) =>
               setForm({
                 ...form,
-                description: { ...form.description, en: e.target.value },
+                description: {
+                  ...form.description,
+                  en: e.target.value,
+                },
               })
             }
             rows={2}
@@ -561,7 +621,9 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
           </span>
           <select
             value={form.appliesTo || "ALL"}
-            onChange={(e) => setForm({ ...form, appliesTo: e.target.value })}
+            onChange={(e) =>
+              setForm({ ...form, appliesTo: e.target.value })
+            }
             disabled={saving}
             className="w-full max-w-full border border-hairline rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-gold disabled:opacity-50"
           >
@@ -582,7 +644,9 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
           <input
             type="date"
             value={form.startDate?.slice(0, 10) || ""}
-            onChange={(e) => setForm({ ...form, startDate: e.target.value })}
+            onChange={(e) =>
+              setForm({ ...form, startDate: e.target.value })
+            }
             disabled={saving}
             className="w-full max-w-full border border-hairline rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-gold disabled:opacity-50"
           />
@@ -594,7 +658,9 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
           <input
             type="date"
             value={form.endDate?.slice(0, 10) || ""}
-            onChange={(e) => setForm({ ...form, endDate: e.target.value })}
+            onChange={(e) =>
+              setForm({ ...form, endDate: e.target.value })
+            }
             disabled={saving}
             className="w-full max-w-full border border-hairline rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-gold disabled:opacity-50"
           />
@@ -605,7 +671,9 @@ function CampaignForm({ initial, onSave, onCancel, lang, saving }) {
         <input
           type="checkbox"
           checked={form.active !== false}
-          onChange={(e) => setForm({ ...form, active: e.target.checked })}
+          onChange={(e) =>
+            setForm({ ...form, active: e.target.checked })
+          }
           disabled={saving}
           className="w-4 h-4 rounded text-gold shrink-0"
         />
@@ -664,7 +732,9 @@ function ConfirmActionModal({
         <div className="text-center mb-5">
           <div
             style={{
-              background: isResume ? `${COLORS.green}15` : `${COLORS.rust}15`,
+              background: isResume
+                ? `${COLORS.green}15`
+                : `${COLORS.rust}15`,
             }}
             className="w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-3"
           >
@@ -682,7 +752,7 @@ function ConfirmActionModal({
             {isCancel && t("Futa Promotion?", "Cancel Promotion?")}
           </h3>
           <p className="text-sm text-secondary mt-2 break-words">
-            {action.title}
+            {safeStr(action.title)}
           </p>
           {isPause && (
             <p className="text-xs text-muted mt-2">
@@ -698,7 +768,9 @@ function ConfirmActionModal({
                 <input
                   type="checkbox"
                   checked={action.refund || false}
-                  onChange={(e) => onRefundChange?.(e.target.checked)}
+                  onChange={(e) =>
+                    onRefundChange?.(e.target.checked)
+                  }
                   disabled={busy}
                   className="w-4 h-4"
                 />
@@ -779,7 +851,6 @@ export default function PromotionsSection() {
   const promotions = usePromotions(lang);
   const refunds = useRefunds();
 
-  // Ramani ya refund ya hivi karibuni kwa kila promotion (type:id)
   const refundByPromotion = React.useMemo(() => {
     const map = new Map();
     (refunds || []).forEach((r) => {
@@ -806,14 +877,13 @@ export default function PromotionsSection() {
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
-  // pause/resume/cancel
   const [confirmAction, setConfirmAction] = useState(null);
   const [actionBusy, setActionBusy] = useState({});
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
   // ============================================================
-  // REFRESH — pakua data halisi kutoka API
+  // REFRESH
   // ============================================================
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -888,7 +958,8 @@ export default function PromotionsSection() {
       setConfirmAction(null);
     } else {
       setError(
-        res?.error?.message || t("Action imeshindwa.", "Action failed.")
+        res?.error?.message ||
+          t("Action imeshindwa.", "Action failed.")
       );
     }
   };
@@ -936,7 +1007,10 @@ export default function PromotionsSection() {
     } else {
       setError(
         res.error?.message ||
-          t("Imeshindwa kuhifadhi kampeni.", "Failed to save campaign.")
+          t(
+            "Imeshindwa kuhifadhi kampeni.",
+            "Failed to save campaign."
+          )
       );
     }
   };
@@ -1286,7 +1360,6 @@ export default function PromotionsSection() {
         </button>
       </div>
 
-      {/* Error banner */}
       {error && (
         <div
           style={{
@@ -1299,7 +1372,6 @@ export default function PromotionsSection() {
         </div>
       )}
 
-      {/* Stats — 6 stats */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3 mb-5 w-full">
         <StatBox
           label={t("Boost", "Boost")}
@@ -1339,7 +1411,6 @@ export default function PromotionsSection() {
         />
       </div>
 
-      {/* Tabs */}
       <div className="flex justify-start sm:justify-center gap-2 mb-4 overflow-x-auto pb-2 w-full min-w-0">
         {TABS.map(({ key, label, icon: Icon, count, color }) => {
           const isActive = activeTab === key;
@@ -1348,8 +1419,12 @@ export default function PromotionsSection() {
               key={key}
               onClick={() => setActiveTab(key)}
               style={{
-                background: isActive ? COLORS.night : "rgb(var(--c-card))",
-                color: isActive ? COLORS.sand : "var(--text-primary)",
+                background: isActive
+                  ? COLORS.night
+                  : "rgb(var(--c-card))",
+                color: isActive
+                  ? COLORS.sand
+                  : "var(--text-primary)",
                 borderColor: COLORS.sandLine,
               }}
               className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full border whitespace-nowrap shrink-0"
@@ -1361,7 +1436,9 @@ export default function PromotionsSection() {
                   background: isActive
                     ? "rgba(244,247,252,0.18)"
                     : COLORS.sandLine,
-                  color: isActive ? COLORS.sand : "var(--text-primary)",
+                  color: isActive
+                    ? COLORS.sand
+                    : "var(--text-primary)",
                 }}
                 className="text-xs font-bold px-1.5 py-0.5 rounded-full"
               >
@@ -1372,17 +1449,17 @@ export default function PromotionsSection() {
         })}
       </div>
 
-      {/* Tab Content */}
       <div className="w-full min-w-0">{renderTabContent()}</div>
 
-      {/* Confirm Action Modal */}
       <ConfirmActionModal
         action={confirmAction}
         lang={lang}
         busy={!!actionBusy[`${confirmAction?.type}-${confirmAction?.id}`]}
         onConfirm={handleConfirmAction}
         onRefundChange={(checked) =>
-          setConfirmAction((a) => (a ? { ...a, refund: checked } : a))
+          setConfirmAction((a) =>
+            a ? { ...a, refund: checked } : a
+          )
         }
         onClose={() => {
           const key = `${confirmAction?.type}-${confirmAction?.id}`;
@@ -1399,7 +1476,10 @@ export default function PromotionsSection() {
 function StatBox({ label, value, icon: Icon, color }) {
   return (
     <div
-      style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }}
+      style={{
+        borderColor: COLORS.sandLine,
+        background: "rgb(var(--c-card))",
+      }}
       className="rounded-xl border p-2.5 sm:p-3 min-w-0 w-full overflow-hidden"
     >
       <div
@@ -1421,11 +1501,16 @@ function StatBox({ label, value, icon: Icon, color }) {
 function EmptyState({ icon: Icon, title, subtitle }) {
   return (
     <div
-      style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }}
+      style={{
+        borderColor: COLORS.sandLine,
+        background: "rgb(var(--c-card))",
+      }}
       className="rounded-2xl border-2 border-dashed p-8 sm:p-10 text-center w-full"
     >
       <Icon size={40} className="mx-auto text-muted mb-3" />
-      <h3 className="font-semibold text-primary mb-1 break-words">{title}</h3>
+      <h3 className="font-semibold text-primary mb-1 break-words">
+        {title}
+      </h3>
       <p className="text-sm text-secondary break-words">{subtitle}</p>
     </div>
   );
