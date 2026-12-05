@@ -313,6 +313,46 @@ function LoadingBlock() {
   );
 }
 
+// ── Deals status buckets: hali 5 tu (zinalingana na DealsSection) ──
+// Backend inarudisha statuses nyingi (OFFER_SENT, AWAITING_FINAL_PAYMENT,
+// PAYMENT_PROOF_SUBMITTED, DISPUTED n.k.) lakini DealRoomViewer inatumia
+// hali 5 tu. Hizi hapa zinazichuja na kuziunganisha.
+const DEAL_BUCKETS = [
+  {
+    key: "negotiating",
+    label: { sw: "Inajadiliwa", en: "Negotiating" },
+    color: COLORS.gold,
+    sources: ["NEGOTIATING", "OFFER_SENT", "negotiating", "offer_sent"],
+  },
+  {
+    key: "accepted",
+    label: { sw: "Imekubaliwa", en: "Accepted" },
+    color: COLORS.green,
+    sources: [
+      "ACCEPTED", "AWAITING_FINAL_PAYMENT", "PAYMENT_PROOF_SUBMITTED",
+      "accepted", "awaiting_final_payment", "payment_proof_submitted",
+    ],
+  },
+  {
+    key: "reserved",
+    label: { sw: "Imehifadhiwa", en: "Reserved" },
+    color: COLORS.royal,
+    sources: ["RESERVED", "reserved"],
+  },
+  {
+    key: "completed",
+    label: { sw: "Imekamilika", en: "Completed" },
+    color: CHART.greenLight,
+    sources: ["COMPLETED", "completed"],
+  },
+  {
+    key: "cancelled",
+    label: { sw: "Imeghairiwa", en: "Cancelled" },
+    color: COLORS.rust,
+    sources: ["CANCELLED", "DISPUTED", "cancelled", "disputed"],
+  },
+];
+
 export default function ReportsSection() {
   const { lang } = useLanguage();
   const apiReports = useReports(lang);
@@ -443,44 +483,22 @@ export default function ReportsSection() {
       .filter((d) => d.value > 0);
   }, [listings, apiReports, lang]);
 
-  // ── Deals Breakdown ──
+  // ── Deals Breakdown (hali 5 tu — zinalingana na DealsSection) ──
   const dealsDonut = useMemo(() => {
-    const labels = {
-      negotiating: t("Inajadiliwa","Negotiating"), offer_sent: t("Ofa Imetumwa","Offer Sent"),
-      accepted: t("Imekubaliwa","Accepted"), reserved: t("Imehifadhiwa","Reserved"),
-      awaiting_final_payment: t("Malipo ya Mwisho","Final Payment"), payment_proof_submitted: t("Uthibitisho","Proof Sent"),
-      completed: t("Imekamilika","Completed"), disputed: t("Mgogoro","Disputed"), cancelled: t("Imeghairiwa","Cancelled"),
-    };
-
-    // ✅ API data (kutoka reportsStore buildFromApi — dealsBreakdown)
-    const apiBreakdown = apiReports?.dealsBreakdown;
-    const apiHasBreakdown =
-      apiBreakdown &&
-      typeof apiBreakdown === "object" &&
-      Object.keys(apiBreakdown).length > 0;
-
-    if (apiHasBreakdown) {
-      return Object.entries(apiBreakdown)
-        .map(([key, count]) => ({
-          label: labels[key] || key,
-          value: Number(count) || 0,
-          display: (Number(count) || 0).toLocaleString("en-US"),
-          color: DEAL_STATUS_COLORS[key] || CHART.slateLight,
-        }))
-        .filter((d) => d.value > 0);
-    }
-
-    // Fallback
-    return Object.keys(labels)
-      .map((k) => {
-        const count = deals.filter((d) => d.status === k).length;
-        return {
-          label: labels[k], value: count, display: count.toLocaleString("en-US"),
-          color: DEAL_STATUS_COLORS[k],
-        };
-      })
-      .filter((d) => d.value > 0);
-  }, [deals, apiReports, lang]);
+    const src = apiReports?.dealsBreakdown || {};
+    return DEAL_BUCKETS.map((b) => {
+      const count = b.sources.reduce(
+        (s, k) => s + (Number(src[k]) || 0),
+        0
+      );
+      return {
+        label: b.label[lang] || b.label.sw,
+        value: count,
+        display: count.toLocaleString("en-US"),
+        color: b.color,
+      };
+    }).filter((d) => d.value > 0);
+  }, [apiReports, lang]);
 
   // ── Revenue Donut ──
   const revenueDonut = useMemo(() => {
@@ -646,70 +664,52 @@ export default function ReportsSection() {
     });
   }, [listings]);
 
-  // Deals Status as Percentages
+  // Deals Status as Percentages — hali 5 tu (zinalingana na DealsSection)
   const dealsStatusData = useMemo(() => {
-    // ✅ Tumia keys zote 9 (sio 5) ili chart ionyeshe hali halisi
-    const keys = [
-      "negotiating", "offer_sent", "accepted", "reserved",
-      "awaiting_final_payment", "payment_proof_submitted",
-      "completed", "disputed", "cancelled",
-    ];
-    const labels = {
-      negotiating: t("Inajadiliwa", "Negotiating"),
-      offer_sent: t("Ofa Imetumwa", "Offer Sent"),
-      accepted: t("Imekubaliwa", "Accepted"),
-      reserved: t("Imehifadhiwa", "Reserved"),
-      awaiting_final_payment: t("Malipo ya Mwisho", "Final Payment"),
-      payment_proof_submitted: t("Uthibitisho", "Proof Sent"),
-      completed: t("Imekamilika", "Completed"),
-      disputed: t("Mgogoro", "Disputed"),
-      cancelled: t("Imeghairiwa", "Cancelled"),
-    };
+    const src = reports.dealsByStatus || {};
+    const counts = DEAL_BUCKETS.map((b) => {
+      const sum = b.sources.reduce((s, k) => s + (Number(src[k]) || 0), 0);
+      return { ...b, count: sum };
+    });
 
-    const totalInBuckets = keys.reduce(
-      (sum, k) => sum + (reports.dealsByStatus?.[k] || 0),
-      0
-    );
+    const totalInBuckets = counts.reduce((s, b) => s + b.count, 0);
 
     if (totalInBuckets === 0) {
-      return keys.map((k) => ({
-        label: labels[k],
+      return counts.map((b) => ({
+        label: b.label[lang] || b.label.sw,
         value: 0,
         display: `0% (0)`,
-        color: DEAL_STATUS_COLORS[k] || COLORS.gold,
+        color: b.color,
       }));
     }
 
-    const raw = keys.map((k) => {
-      const count = reports.dealsByStatus?.[k] || 0;
-      const rawPct = (count / totalInBuckets) * 100;
+    // Largest remainder method ili jumla iwe 100%
+    const raw = counts.map((b) => {
+      const rawPct = (b.count / totalInBuckets) * 100;
       return {
-        key: k,
-        count,
+        key: b.key,
+        count: b.count,
         rawPct,
         floor: Math.floor(rawPct),
         remainder: rawPct - Math.floor(rawPct),
       };
     });
-
     const sumFloors = raw.reduce((s, p) => s + p.floor, 0);
-    let toDistribute = 100 - sumFloors;
-
+    const toDistribute = 100 - sumFloors;
     const sortedByRemainder = [...raw].sort((a, b) => b.remainder - a.remainder);
     const adjustedPct = new Map();
     sortedByRemainder.forEach((p, idx) => {
-      const extra = idx < toDistribute ? 1 : 0;
-      adjustedPct.set(p.key, p.floor + extra);
+      adjustedPct.set(p.key, p.floor + (idx < toDistribute ? 1 : 0));
     });
 
-    return keys.map((k) => {
-      const item = raw.find((p) => p.key === k);
-      const pct = adjustedPct.get(k) || 0;
+    return counts.map((b) => {
+      const item = raw.find((p) => p.key === b.key);
+      const pct = adjustedPct.get(b.key) || 0;
       return {
-        label: labels[k],
+        label: b.label[lang] || b.label.sw,
         value: pct,
         display: `${pct}% (${item?.count || 0})`,
-        color: DEAL_STATUS_COLORS[k] || COLORS.gold,
+        color: b.color,
       };
     });
   }, [reports, lang]);
