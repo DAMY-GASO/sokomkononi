@@ -235,19 +235,20 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
         className="sticky top-0 z-50 border-b border-white/[0.08] bg-night text-white"
       >
         <div className="container">
-          <div className="flex h-16 items-center gap-3">
+          <div className="flex h-16 items-center gap-2 sm:gap-3">
             <button
               onClick={() => setMobileOpen(true)}
-              className="grid h-10 w-10 place-items-center rounded-lg text-white transition-colors hover:bg-white/[0.08] lg:hidden"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-white transition-colors hover:bg-white/[0.08] lg:hidden"
               aria-label={lang === "sw" ? "Fungua menyu" : "Open menu"}
             >
               <Menu size={22} />
             </button>
 
+            {/* Logo + jina: halikatwi tena (shrink-0, no truncate) */}
             <Link
               to="/"
               onClick={handleLogoClick}
-              className="flex min-w-0 shrink items-center gap-2 overflow-hidden select-none sm:gap-2.5"
+              className="flex shrink-0 items-center gap-2 select-none sm:gap-2.5"
             >
               <img
                 src="/logo.webp"
@@ -256,7 +257,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                 height={32}
                 className="h-8 w-8 shrink-0 rounded-full"
               />
-              <span className="truncate whitespace-nowrap text-base font-bold tracking-tight sm:text-base">
+              <span className="whitespace-nowrap text-[15px] font-bold tracking-tight sm:text-base">
                 Soko<span className="text-gold">Mkononi</span>
               </span>
             </Link>
@@ -362,7 +363,8 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                 {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
               </button>
 
-              <div className="relative">
+              {/* Kitufe cha lugha: kimefichwa kwenye simu (kipo kwenye drawer) */}
+              <div className="relative hidden sm:block">
                 <button
                   type="button"
                   onClick={() => toggleMenu("lang")}
@@ -413,7 +415,7 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                     type="button"
                     onClick={() => toggleMenu("user")}
                     aria-expanded={openMenu === "user"}
-                    className="flex h-10 items-center gap-2 rounded-full bg-white/[0.08] py-1 pl-1 pr-2.5 transition-colors hover:bg-white/[0.14]"
+                    className="flex h-10 items-center gap-2 rounded-full bg-white/[0.08] py-1 pl-1 pr-1 transition-colors hover:bg-white/[0.14] sm:pr-2.5"
                   >
                     {user.avatarUrl ? (
                       <img src={user.avatarUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
@@ -425,7 +427,9 @@ export default function Navbar({ categories = [], trustLinks = [] }) {
                     <span className="hidden max-w-[90px] truncate text-sm font-medium text-white lg:inline">
                       {safeStr(user.name)?.split(" ")[0] || "User"}
                     </span>
-                    <Chev open={openMenu === "user"} />
+                    <span className="hidden sm:inline-flex">
+                      <Chev open={openMenu === "user"} />
+                    </span>
                   </button>
                   {openMenu === "user" && (
                     <div className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-white/10 bg-night-soft py-1 shadow-xl">
