@@ -248,8 +248,8 @@ export default function DealsSection() {
           <SectionHeader
             title={t("Vyumba vya Majadiliano", "Deal Rooms")}
             subtitle={t(
-              "Fuatilia makubaliano ya watumiaji wote. Unaweza kuona kilichojiri bila kuandika.",
-              "Monitor all users' deals. You can view activity without writing."
+              "Fuatilia makubaliano ya watumiaji wote.",
+              "Monitor all users' deals."
             )}
           />
         </div>
