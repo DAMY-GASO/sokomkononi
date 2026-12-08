@@ -157,6 +157,21 @@ export const paymentsApi = {
     detail: (id) => api.get(`/payments/payouts/${id}/`),
     sync: (id) => api.post(`/payments/payouts/${id}/sync/`, {}),
   },
+
+  // Admin refunds — inatumiwa na refundsStore.js (RefundViewSet)
+  refunds: {
+    list: (params = {}) => {
+      const q = new URLSearchParams(
+        Object.entries(params).filter(([, v]) => v != null && v !== "")
+      ).toString();
+      return api.get(`/payments/refunds/${q ? `?${q}` : ""}`);
+    },
+    detail: (id) => api.get(`/payments/refunds/${id}/`),
+    complete: (id, payload = {}) =>
+      api.post(`/payments/refunds/${id}/complete/`, payload),
+    fail: (id, payload = {}) =>
+      api.post(`/payments/refunds/${id}/fail/`, payload),
+  },
 };
 
 export default paymentsApi;

@@ -70,12 +70,16 @@ export function getRefund(id) {
 let _inflight = null;
 async function _hydrateImpl(params = {}) {
   try {
-    const data = await paymentsApi.refunds.list(params);
-    const list = Array.isArray(data) ? data : data?.results || [];
+    // Backend ina pagination — omba ukurasa mkubwa ili refunds zote zionekane
+    const data = await paymentsApi.refunds.list({ page_size: 200, ...params });
+    const list = Array.isArray(data)
+      ? data
+      : data?.results || data?.data || data?.items || [];
     const normalized = list.map(norm).filter(Boolean);
     write(normalized);
     return { ok: true, count: normalized.length };
   } catch (err) {
+    console.warn("[refundsStore] /payments/refunds/ failed:", err?.status, err?.message);
     return { ok: false, error: err };
   }
 }
@@ -91,7 +95,6 @@ export function hydrateRefundsFromApi(...args) {
 // ── Mutations ────────────────────────────────────────────
 export async function completeRefundAsync(id, { adminNote = "", method = null } = {}) {
   const current = read();
-  const target = current.find((r) => r.id === id);
 
   // Optimistic
   write(

@@ -1,7 +1,7 @@
 // ============================================================
 // RefundsSection.jsx
 // ============================================================
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Loader2,
   CheckCircle2,
@@ -262,6 +262,22 @@ export default function RefundsSection() {
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
+  const loadErrorMessage = (res) =>
+    res?.error?.message ||
+    t("Imeshindwa kupakua marejesho.", "Failed to load refunds.");
+
+  // Onyesha kosa la kupakua badala ya kunyamaza (ombi linashirikiwa na useRefunds)
+  useEffect(() => {
+    let alive = true;
+    hydrateRefundsFromApi().then((res) => {
+      if (alive && !res?.ok) setError(loadErrorMessage(res));
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ── Filtered ─────────────────────────────────────────────
   const filtered = useMemo(() => {
     let result = refunds;
@@ -303,7 +319,8 @@ export default function RefundsSection() {
   const handleRefresh = async () => {
     setRefreshing(true);
     setError("");
-    await hydrateRefundsFromApi();
+    const res = await hydrateRefundsFromApi();
+    if (!res?.ok) setError(loadErrorMessage(res));
     setRefreshing(false);
   };
 
