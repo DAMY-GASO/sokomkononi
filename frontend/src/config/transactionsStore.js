@@ -42,6 +42,21 @@ function normalizeStatus(raw) {
   return s || "pending";
 }
 
+// Lifecycle (transactionsApi.mine) pekee: "inspection" = inspecting,
+// "active" = reserved_paid. (Parity na mobile — Recent Activity doc.)
+function normalizeLifecycleStatus(raw) {
+  const s = normalizeStatus(raw);
+  if (s === "inspection") return "inspecting";
+  if (s === "active") return "reserved_paid";
+  return s;
+}
+
+// id inaweza kuja kama namba, string, au object { id }
+function idOf(v) {
+  if (v && typeof v === "object") return v.id ?? null;
+  return v ?? null;
+}
+
 // ═══════════════════════════════════════════════════════════
 // TYPE NORMALIZER
 // ═══════════════════════════════════════════════════════════
@@ -156,6 +171,7 @@ function normalizeMyTransaction(raw) {
     ref: raw.ref || raw.reference || `TXN-${raw.id}`,
     type,
     source: raw.source || "finance",
+    origin: "finance", // ada zinatoka finance pekee
     title:
       raw.title ||
       raw.description ||
@@ -186,7 +202,7 @@ function normalizeTransactionRow(raw) {
       raw.success_fee_amount ??
       raw.price
   );
-  const status = normalizeStatus(raw.status ?? raw.payment_status);
+  const status = normalizeLifecycleStatus(raw.status ?? raw.payment_status);
   const type = normalizeType(raw.transaction_type ?? raw.type);
 
   return {
@@ -195,13 +211,28 @@ function normalizeTransactionRow(raw) {
     ref: raw.reference || raw.ref || `TXN-${raw.id}`,
     type,
     source: "transactions",
+    origin: "transactions", // lifecycle inatoka transactions pekee
     title:
       raw.title ||
       raw.listing_title ||
       raw.description ||
       `Transaction #${raw.id}`,
     property: raw.listing_title || null,
-    listingId: raw.listing,
+    listingId: idOf(raw.listing),
+    // FIX: awali sehemu hizi hazikuhifadhiwa, hivyo events za
+    // "Umepokea malipo" / "Ununuzi umekamilika" hazikuonekana kamwe.
+    listingTitle: raw.listing_title || raw.listing?.title || null,
+    sellerId: idOf(raw.seller_id ?? raw.seller),
+    buyerId: idOf(raw.buyer_id ?? raw.buyer),
+    // Backend (MyTransactionSerializer) inatuma completed_at; confirmed_at
+    // / seller_confirmed_at ni fallback endapo zitaongezwa.
+    confirmedAt:
+      raw.confirmed_at || raw.seller_confirmed_at || raw.completed_at || null,
+    buyerDecision: raw.buyer_decision || null,
+    hasFinalPaymentProof:
+      raw.has_final_payment_proof ?? !!raw.final_payment_proof,
+    createdAt: raw.created_at || null,
+    updatedAt: raw.updated_at || null,
     reservationExpiresAt:
       raw.reservation_expires_at ||
       raw.reservation?.expires_at ||
@@ -228,6 +259,14 @@ async function _hydrateTxImpl() {
 
   const financeRes = results[0];
   const txRes = results[1];
+
+  const financeOk = financeRes.status === "fulfilled";
+  const txOk = txRes.status === "fulfilled";
+
+  // FIX: API zote mbili zikifeli, usifute cache (awali orodha ilibaki tupu).
+  if (!financeOk && !txOk) {
+    return { source: "cache", error: true, count: readFromStorage().length };
+  }
 
   const financeList =
     financeRes.status === "fulfilled"
@@ -257,23 +296,29 @@ async function _hydrateTxImpl() {
     byId.set(`tx_${tr.rawId || tr.id}`, { ...tr, _prefix: "tx_" })
   );
 
-  const all = Array.from(byId.values())
-    .map((tr) => {
-      const prefix = tr._prefix || "fin_";
-      const backendId = tr.rawId || tr.id;
-      const { _prefix, ...rest } = tr;
-      return {
-        ...rest,
-        id: `${prefix}${backendId}`,
-        rawId: backendId,
-      };
-    })
-    .sort((a, b) => new Date(b.at) - new Date(a.at));
+  const fresh = Array.from(byId.values()).map((tr) => {
+    const prefix = tr._prefix || "fin_";
+    const backendId = tr.rawId || tr.id;
+    const { _prefix, ...rest } = tr;
+    return { ...rest, id: `${prefix}${backendId}`, rawId: backendId };
+  });
+
+  // API moja ikifeli, hifadhi rows za cache za chanzo kilichofeli.
+  const kept = readFromStorage().filter((tr) => {
+    const id = String(tr.id ?? "");
+    if (!financeOk && id.startsWith("fin_")) return true;
+    if (!txOk && id.startsWith("tx_")) return true;
+    return false;
+  });
+
+  const all = [...fresh, ...kept].sort(
+    (a, b) => new Date(b.at) - new Date(a.at)
+  );
 
   saveTransactions(all);
 
   return {
-    source: "api",
+    source: financeOk && txOk ? "api" : "partial",
     count: all.length,
     completed: all.filter((t) => t.status === "completed").length,
     finance: normalizedFinance.length,
