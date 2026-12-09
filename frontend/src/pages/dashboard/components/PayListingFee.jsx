@@ -205,9 +205,13 @@ export default function PayListingFee() {
       // ── Step 4: payable state check ─────────────────────────
       // Seller analipa TU baada ya admin kukagua na kuomba malipo
       // (APPROVED_PENDING_PAYMENT). Draft/rejected: wasilisha kwanza.
+      // approved_pending_payment (admin ameomba malipo) na pending_payment
+      // (tangazo linasubiri malipo) zote zinalipika.
       const isPayable =
         apiStatus === "APPROVED_PENDING_PAYMENT" ||
-        localStatus === "approved_pending_payment";
+        apiStatus === "PENDING_PAYMENT" ||
+        localStatus === "approved_pending_payment" ||
+        localStatus === "pending_payment";
 
       if (apiStatus && !isPayable) {
         setFee(feeData);

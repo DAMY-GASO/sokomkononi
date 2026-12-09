@@ -531,12 +531,27 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
   // ─────────────────────────────────────────────────────────
   // BOOST / LEADING
   // ─────────────────────────────────────────────────────────
-  const boostedUntil = raw.boosted_until || raw.boostedUntil || null;
-  const boostExpiresAt =
-    raw.boostExpiresAt ||
-    (raw.is_boosted && !boostedUntil ? new Date(Date.now() + 86400000).toISOString() : boostedUntil);
-  const leadingExpiresAt =
-    raw.leading_expires_at || raw.leadingExpiresAt || null;
+  // Tarehe iliyopita = HAKUNA boost/leading tena. Hii inazuia boost
+  // iliyoisha kuendelea kuonekana (na kupanda kwenye orodha) hadi
+  // nyingine iongezwe.
+  const futureDateOrNull = (v) => {
+    if (!v) return null;
+    const ms = new Date(v).getTime();
+    return Number.isFinite(ms) && ms > Date.now() ? v : null;
+  };
+  const rawBoostedUntil = raw.boosted_until || raw.boostedUntil || null;
+  const explicitBoostExpiry = raw.boostExpiresAt || rawBoostedUntil;
+  const boostedUntil = futureDateOrNull(rawBoostedUntil);
+  const boostExpiresAt = explicitBoostExpiry
+    ? futureDateOrNull(explicitBoostExpiry)
+    : raw.is_boosted
+      // Backend ilituma bendera tu bila tarehe: tunabaki na kauli ya zamani.
+      ? new Date(Date.now() + 86400000).toISOString()
+      : null;
+  const boostExpired = Boolean(explicitBoostExpiry) && !boostExpiresAt;
+  const leadingExpiresAt = futureDateOrNull(
+    raw.leading_expires_at || raw.leadingExpiresAt
+  );
 
   // ─────────────────────────────────────────────────────────
   // PHOTOS — resolve URLs (prepend / if relative)
@@ -583,7 +598,7 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     inquiries: Number(raw.inquiries) || 0,
     verified: Boolean(raw.verified ?? raw.is_verified),
     isFeatured: Boolean(raw.is_featured),
-    isBoosted: Boolean(raw.is_boosted),
+    isBoosted: Boolean(raw.is_boosted) && !boostExpired,
     boostedUntil,
     boostExpiresAt,
     leadingExpiresAt,

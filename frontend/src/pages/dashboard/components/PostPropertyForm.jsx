@@ -1073,7 +1073,10 @@ export default function PostPropertyForm({
         setCreatedListing(created);
         setFeeAmount(0);
 
-        if (publishOk || listingFeeDisabled) {
+        // Kategoria isiyo na ada inahesabika bure; publish haipaswi kushindwa.
+        // Ikishindwa ni hitilafu: onyesha kosa + "Jaribu Tena Kuwasilisha"
+        // (review stage), usionyeshe "done".
+        if (publishOk) {
           setStage("done");
           onSubmit?.({ ...created, status: "pending_approval" });
           return;

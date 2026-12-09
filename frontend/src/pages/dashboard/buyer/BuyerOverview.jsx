@@ -46,6 +46,14 @@ import RecentActivity from "../components/RecentActivity.jsx";
 import ListingCard from "../../../components/ListingCard.jsx";
 import CategoryTile from "../../../components/CategoryTile.jsx";
 
+// Boost/Leading huhesabiwa TU kama tarehe ya kuisha bado iko mbele.
+// (Awali ilitazama kama field ipo tu, hivyo boost iliyoisha iliendelea kupanda.)
+const isFutureDate = (v) => {
+  if (!v) return false;
+  const ms = new Date(v).getTime();
+  return Number.isFinite(ms) && ms > Date.now();
+};
+
 export default function BuyerOverview({ onNavigate }) {
   const navigate = useNavigate();
   const { lang } = useLanguage();
@@ -96,9 +104,11 @@ export default function BuyerOverview({ onNavigate }) {
       .filter((l) => l.status === "live")
       .sort((a, b) => {
         const aScore =
-          (a.boostExpiresAt ? 2 : 0) + (a.leadingExpiresAt ? 1 : 0);
+          (isFutureDate(a.boostExpiresAt) ? 2 : 0) +
+          (isFutureDate(a.leadingExpiresAt) ? 1 : 0);
         const bScore =
-          (b.boostExpiresAt ? 2 : 0) + (b.leadingExpiresAt ? 1 : 0);
+          (isFutureDate(b.boostExpiresAt) ? 2 : 0) +
+          (isFutureDate(b.leadingExpiresAt) ? 1 : 0);
         if (aScore !== bScore) return bScore - aScore;
         return (b.views || 0) - (a.views || 0);
       })
