@@ -370,8 +370,10 @@ export async function addFeeConfigAsync({
   category_key,
   name,
   percentage = 0,
-  min_price = 10000,
-  max_price = 100000,
+  // min_price/max_price hazitumiki kwenye hesabu ya backend (percentage tu).
+  // Usitume max_price isipokuwa imetolewa wazi.
+  min_price = 0,
+  max_price = null,
   flat_fee = 3000,
   fee_mode = "FLAT",
   priority = 0,
@@ -406,7 +408,7 @@ export async function addFeeConfigAsync({
     category: categoryId,
     name,
     min_price,
-    max_price,
+    ...(max_price != null ? { max_price } : {}),
     fee_mode: mode,
     priority,
   };

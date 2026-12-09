@@ -248,9 +248,9 @@ function ToggleSwitch({
 // FEE PREVIEW — jinsi ada zitakavyoonekana kwa mtumiaji
 // Inahesabu kwenye client kwa kutumia settings zilizopo kwenye stores.
 // MUHIMU (assumptions):
-//  - Listing fee (asilimia): `Chini/Juu` zinatumika kama KIKOMO cha ada
-//    (fee = clamp(bei × rate, min, max)). Kama backend inazitumia kama
-//    safu ya bei ambapo rule inatumika, badilisha `computeListingFee`.
+//  - Listing fee: inafuata backend (calculate_listing_fee):
+//    FLAT = flat_fee; PERCENTAGE = bei × percentage ÷ 100 (senti 2).
+//    Hakuna kikomo cha Chini/Juu wala kuzungusha 500.
 //  - Success fee: asilimia ya bei, na min_fee/max_fee kama vikomo
 //    (0 = hakuna kikomo).
 // ============================================================
@@ -258,12 +258,10 @@ function computeListingFee(cfg, price) {
   if (!cfg) return null;
   if (cfg.isActive === false) return { free: true };
   if (cfg.feeMode === "FLAT") return { amount: Number(cfg.flatFee) || 0 };
-  let fee = price * (Number(cfg.rate) || 0);
-  const min = Number(cfg.min) || 0;
-  const max = Number(cfg.max) || 0;
-  if (min > 0) fee = Math.max(fee, min);
-  if (max > 0) fee = Math.min(fee, max);
-  return { amount: Math.round(fee) };
+  const pct = Number.isFinite(Number(cfg.percentage))
+    ? Number(cfg.percentage)
+    : (Number(cfg.rate) || 0) * 100;
+  return { amount: Math.round(price * pct) / 100 };
 }
 
 function computeSuccessFee(cfg, price) {
@@ -445,14 +443,6 @@ function FeePreviewCard({
               money(listing.amount)
             )}
           </Row>
-          {selected && selected.feeMode !== "FLAT" && (
-            <p className="text-xs text-muted py-1.5">
-              {t(
-                "Chini/Juu zinatumika kama kikomo cha ada.",
-                "Min/Max are applied as fee limits."
-              )}
-            </p>
-          )}
         </Section>
 
         <Section title={t("Ada ya Mafanikio", "Success Fee")}>
@@ -765,20 +755,6 @@ export default function RevenueSection() {
   const toggleListingFee = (key) =>
     withBusy(`lf-toggle-${key}`, async () => {
       const res = await toggleListingFeeActiveAsync(key);
-      if (res.ok) flashSaved();
-      return res;
-    });
-
-  const updateListingFeeMin = (key, min) =>
-    withBusy(`lf-min-${key}`, async () => {
-      const res = await updateListingFeeConfigAsync(key, { min });
-      if (res.ok) flashSaved();
-      return res;
-    });
-
-  const updateListingFeeMax = (key, max) =>
-    withBusy(`lf-max-${key}`, async () => {
-      const res = await updateListingFeeConfigAsync(key, { max });
       if (res.ok) flashSaved();
       return res;
     });
@@ -1101,8 +1077,6 @@ export default function RevenueSection() {
         fee_mode: "FLAT",
         flat_fee: 3000,
         percentage: 0,
-        min_price: 10000,
-        max_price: 100000,
         priority: 0,
       });
       if (res.ok) {
@@ -1410,7 +1384,7 @@ export default function RevenueSection() {
                       </div>
                     ) : (
                       <>
-                        <div className="flex flex-col items-start min-w-0">
+                        <div className="flex flex-col items-start min-w-0 sm:col-span-3">
                           <span className="text-xs text-muted uppercase tracking-wide font-semibold mb-1">
                             {t("Kiwango", "Rate")}
                           </span>
@@ -1420,28 +1394,6 @@ export default function RevenueSection() {
                               onSave={(v) =>
                                 updateListingFeeRate(c.key, v)
                               }
-                            />
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-start min-w-0">
-                          <span className="text-xs text-muted uppercase tracking-wide font-semibold mb-1">
-                            {t("Chini", "Min")}
-                          </span>
-                          <div className="w-full min-w-0">
-                            <EditableAmount
-                              value={c.min}
-                              onSave={(v) => updateListingFeeMin(c.key, v)}
-                            />
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-start min-w-0">
-                          <span className="text-xs text-muted uppercase tracking-wide font-semibold mb-1">
-                            {t("Juu", "Max")}
-                          </span>
-                          <div className="w-full min-w-0">
-                            <EditableAmount
-                              value={c.max}
-                              onSave={(v) => updateListingFeeMax(c.key, v)}
                             />
                           </div>
                         </div>

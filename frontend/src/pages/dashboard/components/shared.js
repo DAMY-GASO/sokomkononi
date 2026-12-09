@@ -251,21 +251,16 @@ export function calculateListingFee(categoryKey, priceInput) {
     };
   }
 
-  const rawFee = price * config.rate;
-  let fee = rawFee;
-  let capped = null;
+  // PERCENTAGE inafuata backend (calculate_listing_fee) kikamilifu:
+  // bei × percentage ÷ 100, ikizungushwa senti 2 (half-up).
+  // HAKUNA kikomo cha min/max wala kuzungusha 500 — backend haifanyi hivyo,
+  // kwa hiyo preview ikifanya ingetofautiana na kiasi kinachotozwa.
+  const pct = Number.isFinite(Number(config.percentage))
+    ? Number(config.percentage)
+    : Number(config.rate) * 100;
+  const fee = Math.round(price * pct) / 100;
 
-  if (rawFee < config.min) {
-    fee = config.min;
-    capped = "min";
-  } else if (rawFee > config.max) {
-    fee = config.max;
-    capped = "max";
-  }
-
-  fee = Math.round(fee / 500) * 500;
-
-  return { price, rate: config.rate, rawFee, fee, capped, mode: "PERCENTAGE" };
+  return { price, rate: config.rate, rawFee: fee, fee, capped: null, mode: "PERCENTAGE" };
 }
 
 // ============================================================
