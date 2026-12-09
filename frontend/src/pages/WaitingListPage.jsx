@@ -448,7 +448,7 @@ export default function WaitingListPage({
               style={{ color: "var(--text-primary)" }}
               className="text-2xl sm:text-3xl font-semibold"
             >
-              {lang === "sw" ? "Orodha ya Kusubiri" : "Reservation List"}
+              {lang === "sw" ? "Orodha ya Kusubiri" : " Waiting List"}
             </h1>
           </div>
           <p
@@ -525,7 +525,7 @@ export default function WaitingListPage({
             >
               {lang === "sw"
                 ? "Hujajiunga na orodha yoyote ya kushikilia mali"
-                : "You haven't joined any reservation list"}
+                : "You haven't joined any waiting list"}
             </h3>
             <p
               style={{ color: "var(--text-secondary)" }}
@@ -533,7 +533,7 @@ export default function WaitingListPage({
             >
               {lang === "sw"
                 ? 'Ukiona mali iliyoshikiliwa, bofya "Jiunge na orodha ya kushikilia" kwenye tangazo lake ili tukutaarifu nafasi ikifunguka.'
-                : 'When you see a Reserved listing, click "Join reservation List" on its listing so we can notify you if a slot opens up.'}
+                : 'When you see a Reserved listing, click "Join waiting List" on its listing so we can notify you if a slot opens up.'}
             </p>
           </div>
         ) : (
