@@ -7,6 +7,11 @@
 //  - Ongeza bulkRemoveCategoriesAsync(keys, listingsByKey)
 //  - listingsCount kutoka backend (`listings_count`) + fetchCategoryStats()
 //  - Server inakataa kufuta category yenye listings (409 HAS_LISTINGS)
+//
+// Marekebisho ya hivi karibuni:
+//  - tryApi: 404 HAICHUKULIWI kama mafanikio (501 pekee ndiyo local-only)
+//  - reorderCategoriesAsync: inatuma id, si key (backend inalinganisha na id)
+//  - hydrateCategoriesFromApi: GET ikishindwa, HATUTUMII seed yenye id=null
 // ============================================================
 import { useEffect, useState } from "react";
 import {
@@ -347,8 +352,11 @@ async function tryApi(apiCall, { onSuccess, onFail, optimistic, previous }) {
     onSuccess(raw);
     return { ok: true, data: raw };
   } catch (err) {
-    if (err?.status === 404 || err?.status === 501) {
-      console.warn("[categoriesStore] backend haipo — local-only:", err.status);
+    // 501 = backend bado haija-implement endpoint hii — local-only ni sawa.
+    // 404 HAICHUKULIWI kama mafanikio: inaweza kuwa category haipo, au
+    // URL si sahihi. Lazima ionekane kama kosa ili UI isidanganye mtumiaji.
+    if (err?.status === 501) {
+      console.warn("[categoriesStore] endpoint haipo (501) — local-only");
       return { ok: true, warning: "local_only", data: optimistic };
     }
     onFail(err);
@@ -678,11 +686,19 @@ export async function reorderCategoriesAsync(newOrder) {
 
   saveAll(updated);
 
+  // Backend inalinganisha na id. Key (mfano "nyumba") si slug
+  // ("nyumba-majengo") wala name ("Nyumba & Majengo"), kwa hiyo
+  // tukituma key, kupanga kunaruka kimya. Tunatuma id.
+  const byKey = new Map(current.map((c) => [c.key, c]));
+  const orderIds = order.map((k) => byKey.get(k)?.id ?? k);
+
   try {
-    await categoriesApi.reorder(order);
+    await categoriesApi.reorder(orderIds);
     return { ok: true };
   } catch (err) {
-    if (err?.status === 404 || err?.status === 405) {
+    // 405 = endpoint haipo; 501 = bado haija-implement. 404 ni kosa
+    // halisi (labda route si sahihi) — tusiiangalie kama local-only.
+    if (err?.status === 405 || err?.status === 501) {
       console.warn("[categoriesStore] /reorder/ haipo — local-only");
       saveAll(current); // rollback local
       return { ok: false, warning: "local_only", error: err };
@@ -884,9 +900,12 @@ export async function hydrateCategoriesFromApi() {
     saveAll(merged);
     return { source: "api+seed", count: merged.length };
   } catch (err) {
+    // GET imeshindwa: HATUTUMII seed yenye id=null kama list ya kuhariri.
+    // Seed ina id=null, na edit zake hazihifadhiwi backend. Tunabadilisha
+    // list kuwa tupu ili UI ionyeshe kosa na kuzima kitufe cha Hariri.
     console.warn("[categoriesStore] hydrate failed:", err);
-    const seeded = initializeCategories();
-    return { source: "error", count: seeded.length };
+    saveAll([]);
+    return { source: "error", count: 0, error: err };
   }
 }
 

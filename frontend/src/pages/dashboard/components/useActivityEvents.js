@@ -186,7 +186,7 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
       const now = Date.now();
       myListings.forEach((l) => {
         const expiry = l.boostExpiresAt || l.boostedUntil;
-        const start = l.boostStartedAt || l.boostedAt || l.boostStartAt;
+        const start = l.boostStartedAt;
         if (!expiry || new Date(expiry).getTime() <= now) return; // si active
         if (!start) return;
         events.push({
@@ -213,7 +213,7 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
         const name =
           snap?.title ||
           snap?.name ||
-          allListings.find((l) => l.id === id)?.title;
+          allListings.find((l) => String(l.id) === String(id))?.title;
         if (!name || !savedAt) return;
         events.push({
           id: `saved_${id}`,

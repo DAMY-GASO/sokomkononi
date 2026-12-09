@@ -601,6 +601,10 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     isBoosted: Boolean(raw.is_boosted) && !boostExpired,
     boostedUntil,
     boostExpiresAt,
+    // Tarehe ya KUANZA boost (Recent Activity). Backend inahitaji kuituma
+    // (boost_started_at); bila hiyo event ya "imeboostiwa" inarukwa.
+    boostStartedAt:
+      raw.boost_started_at || raw.boostStartedAt || raw.boosted_at || null,
     leadingExpiresAt,
     photos: normalizedPhotos,
     imageUrl: primaryPhoto,

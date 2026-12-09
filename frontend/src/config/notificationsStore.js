@@ -12,6 +12,17 @@
 //  - MPYA: resolveNotificationSide() — "buyer" | "seller" | "both"
 //  - MPYA: LISTING_PAYMENT_REQUESTED ina ?id=<relatedId>
 //  - MPYA: LISTING_* kwa seller → /dashboard/listings (sio /mali/<id>)
+//
+// Marekebisho ya hivi karibuni (kupotea/kurejea):
+//  - hydrateNotificationsFromApi INAUNGANISHA na local badala ya
+//    kufuta list yote. Backend ikirudisha 100 tu (pagination) au
+//    ikaacha baadhi (race), local haipotei.
+//  - write() haifuti data kama localStorage imejaa — list ya zamani
+//    inabaki, UI haidanganyi.
+//  - deletedSet ina slice(-2000) badala ya -500, ili id za zamani
+//    zisipotee.
+//  - removeNotificationAsync inarudisha soft:true kama kosa wazi,
+//    si mafanikio ya kimya.
 // ============================================================
 import { useEffect, useState } from "react";
 import { notificationsApi } from "../api/notifications.js";
@@ -21,6 +32,11 @@ import { URL_TO_STATE } from "./dashboardRoutes.js";
 const KEY = "sokomkononi_notifications_v1";
 const DELETED_KEY = "sokomkononi_notifications_deleted_v1";
 const EV = "sokomkononi:notifications-updated";
+
+// Kikomo cha id za notifications zilizofutwa. -500 ilikuwa ndogo
+// sana — mtumiaji akifuta >500 kwa muda, id za zamani zinapotea na
+// notifications zilizofutwa zinaweza kurejea kwenye hydrate.
+const DELETED_MAX = 2000;
 
 function readDeletedSet() {
   if (typeof window === "undefined") return new Set();
@@ -37,7 +53,7 @@ function writeDeletedSet(set) {
   try {
     window.localStorage.setItem(
       DELETED_KEY,
-      JSON.stringify(Array.from(set).slice(-500))
+      JSON.stringify(Array.from(set).slice(-DELETED_MAX))
     );
   } catch { /* noop */ }
 }
@@ -183,19 +199,33 @@ function write(list) {
     window.localStorage.setItem(KEY, JSON.stringify(list));
   } catch (e) {
     console.warn("[store] localStorage write failed (quota?):", e);
+    // Jaribu kuandika list iliyopunguzwa. Kama haitawezekana,
+    // USIBADILISHE chochote — list ya zamani inabaki. Hii inazuia
+    // UI kuonyesha list tupu au isiyo sawa kwa mtumiaji mwenye
+    // quota imejaa.
     if (Array.isArray(list) && list.length > 100) {
       try {
         window.localStorage.setItem(KEY, JSON.stringify(list.slice(0, 100)));
-      } catch { /* give up */ }
+      } catch {
+        return; // give up — list ya zamani inabaki
+      }
+    } else {
+      return; // give up — list ya zamani inabaki
     }
   }
   window.dispatchEvent(new Event(EV));
 }
 
 function sortNewest(list) {
-  return [...list].sort(
-    (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
-  );
+  // Tumia id kama tiebreaker ya mwisho — backend ina -created_at, -id
+  return [...list].sort((a, b) => {
+    const ta = new Date(a.at).getTime();
+    const tb = new Date(b.at).getTime();
+    if (tb !== ta) return tb - ta;
+    const ia = Number(a.id) || 0;
+    const ib = Number(b.id) || 0;
+    return ib - ia;
+  });
 }
 
 function norm(raw) {
@@ -230,8 +260,24 @@ export async function hydrateNotificationsFromApi() {
       .map(norm)
       .filter(Boolean)
       .filter((n) => !deleted.has(String(n.id)));
-    write(sortNewest(normalized));
-    return { ok: true, count: normalized.length };
+
+    // UNGANISHA na local badala ya kufuta list yote.
+    // Backend inaweza kurudisha 100 tu (pagination) au kuacha baadhi
+    // (race, network). Tukiifuta local, notifications zinaonekana
+    // "zinapotea kisha zinarejea" kila poll (dakika 1).
+    //
+    // Backend ni chanzo cha ukweli kwa records ZILIZOPO (tunasasisha
+    // read state, side, n.k.), lakini HATUFUTI records za local
+    // ambazo backend haikuzirudisha kwenye page hii.
+    const existing = read();
+    const byId = new Map();
+    for (const n of existing) byId.set(String(n.id), n);
+    for (const n of normalized) byId.set(String(n.id), n);
+    const merged = Array.from(byId.values())
+      .filter((n) => !deleted.has(String(n.id)));
+
+    write(sortNewest(merged));
+    return { ok: true, count: merged.length };
   } catch (err) {
     return { ok: false, error: err };
   }
@@ -286,12 +332,15 @@ export async function markAllNotificationsReadAsync(audience) {
 
 export async function removeNotificationAsync(id) {
   markDeleted(id);
+  // Futa local mara moja ili UI ionyeshe imefutwa.
+  write(read().filter((n) => n.id !== id));
   try {
     await notificationsApi.hardRemove(id);
-    write(read().filter((n) => n.id !== id));
     return { ok: true };
   } catch (err) {
-    write(read().filter((n) => n.id !== id));
+    // Backend imeshindwa. Notification imefutwa local, na markDeleted
+    // itaichuja kwenye hydrate. Hii inaonyesha kosa wazi badala ya
+    // "soft: true" iliyofichwa — mtumiaji ajue haijafutwa backend.
     return { ok: false, error: err, soft: true };
   }
 }
