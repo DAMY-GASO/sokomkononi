@@ -1,11 +1,29 @@
 // ============================================================
 // bannerAdsStore.js — API-only via /api/banners/
+//
+// Marekebisho (cache-first):
+//  - BANNERS_TTL_MS = dakika 5.
+//  - hydrateBannerAdsFromApi: cache-first; 429 → cache.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 
 const KEY = "sokomkononi_banner_ads_v1";
+const HYDRATED_AT_KEY = "sokomkononi_banners_at";
 const EV = "sokomkononi:banner-ads-updated";
+
+const BANNERS_TTL_MS = 5 * 60 * 1000; // dakika 5
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 function read() {
   if (typeof window === "undefined") return [];
@@ -52,20 +70,42 @@ function norm(raw) {
   };
 }
 
-async function _hydrateBannersImpl() {
-  try {
-    const d = await api.get("/banners/?page_size=200");
-    const list = Array.isArray(d) ? d : d?.results || [];
-    write(list.map(norm).filter(Boolean));
-    return { ok: true, count: list.length };
-  } catch (err) { return { ok: false, error: err }; }
+let _bannersInFlight = null;
+
+async function _hydrateBannersImpl({ force = false } = {}) {
+  // Cache-first.
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = read();
+    if (existing.length > 0 && Date.now() - lastAt < BANNERS_TTL_MS) {
+      return { ok: true, cached: true, count: existing.length };
+    }
+  }
+
+  if (_bannersInFlight) return _bannersInFlight;
+
+  _bannersInFlight = (async () => {
+    try {
+      const d = await api.get("/banners/?page_size=200");
+      const list = Array.isArray(d) ? d : d?.results || [];
+      write(list.map(norm).filter(Boolean));
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, count: list.length };
+    } catch (err) {
+      if (err?.status === 429 && read().length > 0) {
+        return { ok: true, cached: true, count: read().length };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _bannersInFlight = null;
+    }
+  })();
+
+  return _bannersInFlight;
 }
 
-let _inflight_hydrateBannerAdsFromApi = null;
 export function hydrateBannerAdsFromApi(...args) {
-  if (_inflight_hydrateBannerAdsFromApi) return _inflight_hydrateBannerAdsFromApi;
-  _inflight_hydrateBannerAdsFromApi = _hydrateBannersImpl(...args).finally(() => { _inflight_hydrateBannerAdsFromApi = null; });
-  return _inflight_hydrateBannerAdsFromApi;
+  return _hydrateBannersImpl(...args);
 }
 
 export async function createBannerAdAsync(listingId, payment_reference = "") {
@@ -77,10 +117,6 @@ export async function createBannerAdAsync(listingId, payment_reference = "") {
   } catch (err) { return { ok: false, error: err }; }
 }
 
-// ============================================================
-// Pay + activate a banner. Backend flow:
-//   POST /api/banners/{id}/pay/ { payment_reference } → activates
-// ============================================================
 export async function payBannerAdAsync(bannerId, body = {}) {
   if (!bannerId) return { ok: false, error: new Error("bannerId required") };
   const safeBody = body && typeof body === "object" ? body : {};
@@ -121,8 +157,6 @@ export function useBannerAds() {
   }, []);
   return list;
 }
-// Module-level interval keeps a single timer alive regardless of how many
-// components subscribe to this hook.
 let _bannerSyncSubscribers = 0;
 let _bannerSyncInterval = null;
 
@@ -137,7 +171,6 @@ export function useActiveBannerAds() {
     _bannerSyncSubscribers++;
     if (_bannerSyncInterval == null) {
       _bannerSyncInterval = setInterval(() => {
-        // Emitting EV re-triggers every subscriber's sync.
         window.dispatchEvent(new Event(EV));
       }, 60000);
     }

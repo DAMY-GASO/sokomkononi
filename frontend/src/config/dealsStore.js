@@ -1,19 +1,14 @@
 // ============================================================
 // dealsStore.js — Backend: /api/deals/ + /api/admin/deals/
 //
-// FIX KAMILI:
-//  - normalizeMessage: inatumia effectiveUserId = currentUserId
-//    ?? _dealsUserId. Ujumbe wako mwenyewe unawekwa "me" KILA WAKATI.
-//  - normalizeDealFromApi: inatumia effectiveUserId kwa side,
-//    isBuyer, na normalizeMessage. Inadedupe messages kwa ID na
-//    kwa senderId+text+at (kuzuia duplicate).
-//  - fetchDealDetailAsync: inapokea currentUserId na kuweka
-//    _dealsUserId. Inadedepe messages baada ya merge.
-//  - mergeMessages: inaondoa pending ambayo ina match ya karibu
-//    na server message (kuzuia duplicate baada ya refresh).
-//  - hydrateDealsFromApi: ina-migrate ujumbe wa zamani kwenye
-//    localStorage (sender "buyer"/"seller" → "me" kama ni yako).
-//  - useDeals: inafilter kwa role kabla ya kurudisha.
+// Marekebisho (cache-first):
+//  - DEALS_TTL_MS = dakika 2.
+//  - hydrateDealsFromApi: cache-first; dedupe ya in-flight; 429 → cache.
+//  - normalizeMessage: effectiveUserId = currentUserId ?? _dealsUserId.
+//  - normalizeDealFromApi: dedupe messages kwa ID na senderId+text+at.
+//  - fetchDealDetailAsync: inapokea currentUserId; dedupe baada ya merge.
+//  - mergeMessages: inaondoa pending inayolingana na server message.
+//  - useDeals: filter kwa role kabla ya kurudisha.
 // ============================================================
 import { useEffect, useState, useMemo } from "react";
 import { dealsApi } from "../api/deals.js";
@@ -23,6 +18,21 @@ import { getUser as getUserById } from "./usersStore.js";
 
 const STORAGE_KEY = "sokomkononi_deals_v1";
 const UPDATE_EVENT = "sokomkononi:deals-updated";
+
+// ── Cache timestamps ──────────────────────────────────────
+const DEALS_TTL_MS = 2 * 60 * 1000; // dakika 2
+const DEALS_HYDRATED_AT_KEY = "sokomkononi_deals_at";
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 let _dealsUserId = null;
 
@@ -57,7 +67,6 @@ const API_TO_FRONTEND_DEAL_STATUS = {
   REJECTED: "declined",
   RESERVED: "reserved",
   RESERVATION_PAID: "reserved",
-  // FIX: malipo ya reservation bado hayajathibitishwa => mnunuzi bado yuko "accepted".
   RESERVATION_PENDING: "accepted",
   RESERVATION_CONFIRMED: "reserved",
   INSPECTION: "inspecting",
@@ -74,8 +83,7 @@ const API_TO_FRONTEND_DEAL_STATUS = {
 };
 
 // ============================================================
-// MERGE MESSAGES — FIX: ondoa pending ambayo ina match ya karibu
-// na server message (senderId + text + at ndani ya sekunde 10)
+// MERGE MESSAGES
 // ============================================================
 function mergeMessages(serverMsgs = [], existingMsgs = []) {
   const isPending = (m) =>
@@ -85,7 +93,6 @@ function mergeMessages(serverMsgs = [], existingMsgs = []) {
     (m) => isPending(m) && !serverMsgs.some((s) => sameId(s.id, m.id)),
   );
 
-  // FIX: ondoa pending ambayo ina match ya karibu na server message
   const filteredPending = pending.filter((p) => {
     const hasMatch = serverMsgs.some((s) => {
       if (sameId(s.id, p.id)) return true;
@@ -105,7 +112,7 @@ function mergeMessages(serverMsgs = [], existingMsgs = []) {
 }
 
 // ============================================================
-// MIGRATION: rekebisha sender ya ujumbe uliopo kwenye localStorage
+// MIGRATION
 // ============================================================
 function migrateDealMessages(deals, currentUserId) {
   if (!Array.isArray(deals)) return deals;
@@ -379,11 +386,8 @@ function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
 }
 
 // ============================================================
-// DEDUPE MESSAGES — FIX: ondoa duplicate kwa ID na kwa
-// senderId + text + at (rounded to nearest second)
+// DEDUPE MESSAGES
 // ============================================================
-// FIX: ofa na ujumbe vinatoka kwenye majedwali tofauti na vinaweza kuwa na id
-// sawa. Tumia key ya pamoja ili ofa isifutwe kama "duplicate" ya ujumbe.
 export function msgKey(m) {
   return `${m?.offerAmount ? "offer" : "msg"}:${m?.id}`;
 }
@@ -399,7 +403,6 @@ function dedupeMessages(messages) {
     if (seenIds.has(idKey)) continue;
     seenIds.add(idKey);
 
-    // Kwa ujumbe wa USER (si system/admin), dedupe kwa signature
     if (
       m.kind !== "SYSTEM" &&
       m.kind !== "ADMIN" &&
@@ -502,7 +505,6 @@ function normalizeDealFromApi(raw, currentUserId) {
   const cancelledByAdmin =
     raw.cancelled_by_admin === true || raw.cancelledByAdmin === true;
 
-  // ── FIX: dedupe messages ──
   const allMessages = [
     ...(raw.messages || []).map((m) =>
       normalizeMessage(m, effectiveUserId, buyerId, sellerId),
@@ -646,21 +648,21 @@ function normalizeDealFromApi(raw, currentUserId) {
 
     _rawStatus: statusRaw,
 
-    // ── FIX: dedupe messages ──
     messages: dedupeMessages(allMessages),
   };
 }
 
 // ============================================================
-// HYDRATE FROM API
+// HYDRATE — cache-first + dedupe
 // ============================================================
+let _inflight_hydrateDealsFromApi = null;
+
 async function _hydrateDealsImpl(currentUserId, role = "") {
   if (currentUserId != null) _dealsUserId = currentUserId;
   if (_dealsUserId == null) {
     return { source: "skipped", count: getDeals().length };
   }
 
-  // ── FIX: migration ya ujumbe wa zamani ──
   const existingBefore = getDeals();
   const migratedExisting = migrateDealMessages(existingBefore, _dealsUserId);
   if (migratedExisting !== existingBefore) {
@@ -685,7 +687,6 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
       const newMsgs = Array.isArray(d.messages) ? d.messages : [];
       if (newMsgs.length >= oldMsgs.length) return d;
 
-      // ── FIX: unganisha, rekebisha sender, kisha dedupe ──
       const ids = new Set(newMsgs.map((m) => msgKey(m)));
       const extra = oldMsgs.filter((m) => !ids.has(msgKey(m)));
 
@@ -727,32 +728,54 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
     if (status === 401 || status === 403) {
       return { source: "unauthorized", count: getDeals().length };
     }
+    if (status === 429 && getDeals().length > 0) {
+      return { source: "cache-429", count: getDeals().length };
+    }
     console.warn("[dealsStore] hydrate failed:", err);
     return { source: "error", count: getDeals().length };
   }
 }
 
+export function hydrateDealsFromApi(currentUserId, role = "", { force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 2 zilizopita, usipige API.
+  if (!force && currentUserId != null) {
+    const lastAt = readTimestamp(DEALS_HYDRATED_AT_KEY);
+    const existing = getDeals();
+    if (existing.length > 0 && Date.now() - lastAt < DEALS_TTL_MS) {
+      return Promise.resolve({
+        source: "cache",
+        count: existing.length,
+        age: Date.now() - lastAt,
+      });
+    }
+  }
+
+  if (_inflight_hydrateDealsFromApi) return _inflight_hydrateDealsFromApi;
+
+  _inflight_hydrateDealsFromApi = _hydrateDealsImpl(currentUserId, role)
+    .then((r) => {
+      if (r.source === "api") writeTimestamp(DEALS_HYDRATED_AT_KEY);
+      return r;
+    })
+    .finally(() => {
+      _inflight_hydrateDealsFromApi = null;
+    });
+
+  return _inflight_hydrateDealsFromApi;
+}
+
 export function resetDealsUserCache() {
   _dealsUserId = null;
   _inflight_hydrateDealsFromApi = null;
-  // FIX: usiache deals/ujumbe vya mtumiaji aliyetoka kwenye localStorage.
   try {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(DEALS_HYDRATED_AT_KEY);
       window.dispatchEvent(new Event(UPDATE_EVENT));
     }
   } catch {
     /* noop */
   }
-}
-
-let _inflight_hydrateDealsFromApi = null;
-export function hydrateDealsFromApi(...args) {
-  if (_inflight_hydrateDealsFromApi) return _inflight_hydrateDealsFromApi;
-  _inflight_hydrateDealsFromApi = _hydrateDealsImpl(...args).finally(() => {
-    _inflight_hydrateDealsFromApi = null;
-  });
-  return _inflight_hydrateDealsFromApi;
 }
 
 // ============================================================
@@ -810,7 +833,6 @@ export async function fetchAdminDealDetailAsync(dealId) {
 
 // ============================================================
 // FETCH DEAL DETAIL
-// FIX: inapokea currentUserId; dedupe baada ya merge
 // ============================================================
 export async function fetchDealDetailAsync(dealId, currentUserId = null) {
   if (!dealId) return { ok: false, error: new Error("dealId is required") };
@@ -861,7 +883,6 @@ export async function fetchDealDetailAsync(dealId, currentUserId = null) {
         }
       : deal;
 
-    // ── FIX: rekebisha sender ya ujumbe wote kwenye merged ──
     if (Array.isArray(merged.messages)) {
       merged.messages = merged.messages.map((m) => {
         if (
@@ -903,6 +924,11 @@ export async function fetchDealDetailAsync(dealId, currentUserId = null) {
     return { ok: true, deal: merged };
   } catch (err) {
     console.warn("[dealsStore] fetchDealDetail failed:", err);
+    // 429: rudisha cache iliyopo.
+    if (err?.status === 429) {
+      const cached = getDeal(dealId);
+      if (cached) return { ok: true, deal: cached, source: "cache-429" };
+    }
     return { ok: false, error: err };
   }
 }

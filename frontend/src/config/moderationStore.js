@@ -1,5 +1,11 @@
 // ============================================================
 // moderationStore.js — API-backed moderation queue + decisions
+//
+// Marekebisho (cache-first):
+//  - MODERATION_TTL_MS = dakika 1 (queue).
+//  - hydrateModerationQueueFromApi: cache-first; dedupe ya in-flight;
+//    429 → cache.
+//  - Kwa decisions (localStorage) hakuna cache-first — ni data ya ndani.
 // ============================================================
 import { useEffect, useState } from "react";
 import { moderationApi } from "../api/moderation.js";
@@ -13,8 +19,22 @@ import {
 
 const KEY = "sokomkononi_moderation_queue_v1";
 const DEC_KEY = "sokomkononi_moderation_decisions_v1";
+const HYDRATED_AT_KEY = "sokomkononi_moderation_at";
 const EV = "sokomkononi:moderation-updated";
 const DEC_EV = "sokomkononi:moderation-decisions-updated";
+
+const MODERATION_TTL_MS = 60 * 1000; // dakika 1
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 const sameId = (a, b) => String(a) === String(b);
 
@@ -57,10 +77,21 @@ function removeFromQueue(id) {
   write(KEY, EV, getModerationQueue().filter((l) => !sameId(l.id, id)));
 }
 
-// ── Hydrate (dedupe: ikiwa inaendelea, rudisha promise ileile) ──
+// ============================================================
+// HYDRATE — cache-first + dedupe
+// ============================================================
 let hydrateInflight = null;
 
-async function runHydrate() {
+async function runHydrate({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 1 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = getModerationQueue();
+    if (existing.length > 0 && Date.now() - lastAt < MODERATION_TTL_MS) {
+      return { ok: true, count: existing.length, cached: true };
+    }
+  }
+
   try {
     const data = await moderationApi.pendingListings();
     const list = Array.isArray(data) ? data : data?.results || [];
@@ -68,22 +99,28 @@ async function runHydrate() {
       .map((r) => normalizeListingFromApi(r, "pending_approval"))
       .filter(Boolean);
     write(KEY, EV, normalized);
+    writeTimestamp(HYDRATED_AT_KEY);
     return { ok: true, count: normalized.length };
   } catch (err) {
+    // 429: usifute cache; rudisha cache iliyopo.
+    if (err?.status === 429 && getModerationQueue().length > 0) {
+      return { ok: true, count: getModerationQueue().length, cached: true };
+    }
     return { ok: false, error: err };
   }
 }
 
-export function hydrateModerationQueueFromApi() {
+export function hydrateModerationQueueFromApi({ force = false } = {}) {
   if (hydrateInflight) return hydrateInflight;
-  hydrateInflight = runHydrate().finally(() => {
+  hydrateInflight = runHydrate({ force }).finally(() => {
     hydrateInflight = null;
   });
   return hydrateInflight;
 }
 
-// ── Status counts (tabs za Moderation) ──────────────────────
-// Query moja ya backend badala ya kupakia kila status kuhesabu tabs.
+// ============================================================
+// STATUS COUNTS (tabs za Moderation)
+// ============================================================
 export async function fetchModerationStatusCountsAsync() {
   try {
     const data = await api.get("/admin/listings/status-counts/");
@@ -93,7 +130,9 @@ export async function fetchModerationStatusCountsAsync() {
   }
 }
 
-// ── Decisions ───────────────────────────────────────────────
+// ============================================================
+// DECISIONS (local — history ya maamuzi)
+// ============================================================
 function recordDecision(entry) {
   const next = [
     { ...entry, id: `dec_${Date.now()}`, at: new Date().toISOString() },
@@ -103,19 +142,17 @@ function recordDecision(entry) {
 }
 
 // ============================================================
-// APPROVE — idhinisha listing (legacy — fee haijalipwa bado)
+// APPROVE
 // ============================================================
 export async function approveListingFromQueueAsync(
   listingId,
   { adminName = "Admin" } = {}
 ) {
-  // Listing inaweza isiwe kwenye queue (mf. tab ya Zinasubiri Malipo/Uhariri) —
-  // bado ni halali kuikataa/kuidhinisha; seva ndiyo inayoamua.
   const target = findInQueue(listingId) || { id: listingId };
   try {
     await moderationApi.approve(listingId);
   } catch (err) {
-    hydrateModerationQueueFromApi();
+    hydrateModerationQueueFromApi({ force: true });
     return { ok: false, error: err };
   }
   removeFromQueue(listingId);
@@ -138,7 +175,7 @@ export async function approveListingFromQueueAsync(
 }
 
 // ============================================================
-// REJECT — kataa listing kabisa
+// REJECT
 // ============================================================
 export async function rejectListingFromQueueAsync(
   listingId,
@@ -147,13 +184,11 @@ export async function rejectListingFromQueueAsync(
 ) {
   const cleanReason = (reason || "").trim();
   if (!cleanReason) return { ok: false, error: new Error("Reason required") };
-  // Listing inaweza isiwe kwenye queue (mf. tab ya Zinasubiri Malipo/Uhariri) —
-  // bado ni halali kuikataa/kuidhinisha; seva ndiyo inayoamua.
   const target = findInQueue(listingId) || { id: listingId };
   try {
     await moderationApi.reject(listingId, cleanReason);
   } catch (err) {
-    hydrateModerationQueueFromApi();
+    hydrateModerationQueueFromApi({ force: true });
     return { ok: false, error: err };
   }
   removeFromQueue(listingId);
@@ -177,7 +212,7 @@ export async function rejectListingFromQueueAsync(
 }
 
 // ============================================================
-// REQUEST EDIT — admin ameomba uhariri
+// REQUEST EDIT
 // ============================================================
 export async function requestEditListingAsync(
   listingId,
@@ -218,10 +253,7 @@ export async function requestEditListingAsync(
 }
 
 // ============================================================
-// REQUEST PAYMENT — admin ameona ni nzuri, mwambie alipe
-// Kama listing ni BURE (isFree) → haina cha kulipa, inakuwa LIVE.
-// Status ya mwisho inachukuliwa kutoka majibu ya backend; ikikosekana,
-// tunatumia isFree kuamua (live) au (approved_pending_payment).
+// REQUEST PAYMENT
 // ============================================================
 const KNOWN_LISTING_STATUSES = [
   "live",
@@ -276,7 +308,7 @@ export async function requestPaymentListingAsync(
 }
 
 // ============================================================
-// FINALIZE APPROVAL — idhinisha mwisho baada ya malipo
+// FINALIZE APPROVAL
 // ============================================================
 export async function finalizeApprovalListingAsync(
   listingId,
@@ -308,9 +340,7 @@ export async function finalizeApprovalListingAsync(
 }
 
 // ============================================================
-// RELEASE RESERVATION — mnunuzi ameshindwa kununua:
-// backend inaghairi deals zinazoshikilia mali na kuirudisha LIVE.
-// Ada ya reservation HAIRUDISHWI (sera ya jukwaa).
+// RELEASE RESERVATION
 // ============================================================
 export async function releaseReservationAsync(
   listingId,
@@ -335,7 +365,7 @@ export async function releaseReservationAsync(
 }
 
 // ============================================================
-// DISAPPROVE — rudisha listing iliyoidhinishwa kuwa rejected
+// DISAPPROVE
 // ============================================================
 export async function disapproveListingAsync(
   listingId,
@@ -407,7 +437,7 @@ function setHistoryEntry(listingId, patch) {
 }
 
 // ============================================================
-// DELETE — futa listing kabisa (kwa scam)
+// DELETE
 // ============================================================
 export async function deleteListingFromModerationAsync(
   listingId,
@@ -453,7 +483,9 @@ export async function deleteListingFromModerationAsync(
   return { ok: true };
 }
 
-// ── Bulk ────────────────────────────────────────────────────
+// ============================================================
+// BULK
+// ============================================================
 function settle(results, ids) {
   const succeeded = [];
   const failed = [];
@@ -464,8 +496,6 @@ function settle(results, ids) {
   return { ok: failed.length === 0, succeeded, failed };
 }
 
-// Endesha kazi kwa vikundi vidogo (5 kwa wakati) ili seva isilemewe
-// wakati admin anachagua mali nyingi.
 async function runPool(ids, worker, size = 5) {
   const results = new Array(ids.length);
   let next = 0;
@@ -483,11 +513,7 @@ async function runPool(ids, worker, size = 5) {
   return results;
 }
 
-// PENDING_APPROVAL → LIVE (ada bure) au APPROVED_PENDING_PAYMENT (ada ipo).
-// Seva inaamua kwa kila mali; mali isiyo na kanuni ya ada inashindwa pekee yake.
 export async function bulkRequestPaymentAsync(ids, reason = "", opts = {}) {
-  // freeIds = mali ambazo admin anaziidhinisha BURE (approve endpoint);
-  // nyingine zinaenda Request Payment.
   const { freeIds = [], ...rest } = opts;
   const free = new Set(freeIds.map(String));
   const results = await runPool(ids, (id) =>
@@ -578,7 +604,9 @@ export async function bulkDeleteAsync(ids, reason, opts) {
   return settle(results, ids);
 }
 
-// ── Stats ───────────────────────────────────────────────────
+// ============================================================
+// STATS
+// ============================================================
 const localDay = (iso) => new Date(iso).toLocaleDateString("en-CA");
 
 export function getModerationStats() {
@@ -604,7 +632,9 @@ export function clearDecisions() {
   write(DEC_KEY, DEC_EV, []);
 }
 
-// ── Hooks ───────────────────────────────────────────────────
+// ============================================================
+// HOOKS
+// ============================================================
 export function useModerationQueue({ hydrate = true } = {}) {
   const [q, setQ] = useState(() => getModerationQueue());
   useEffect(() => {

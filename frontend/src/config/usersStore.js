@@ -1,21 +1,33 @@
 // ============================================================
 // usersStore.js — API-only via /api/admin/users/
 //
-// Marekebisho:
-//  - hydrateUsersFromApi inapokea na inapitisha `signal` kwa api.get
-//  - AbortError inarethrow ili component i-handle
-//  - write() hai-dispatch kama data haijabadilika (zuia loop)
-//  - permanentDeleteUserAsync: body moja kwa moja (sivyo { data: ... })
-//  - verifyUserAsync IMETOLEWA — verification inafanywa
-//    kwenye VerificationSection
+// Marekebisho (cache-first):
+//  - USERS_TTL_MS = dakika 1 kwa page 1, bila filters.
+//  - hydrateUsersFromApi: cache-first; dedupe ya in-flight; 429 → cache.
+//  - Kwa filters/search (q, role, status, verified), inapiga API kila wakati.
+//  - write() hai-dispatch kama data haijabadilika (zuia loop).
+//  - permanentDeleteUserAsync: body moja kwa moja.
 // ============================================================
 import { useEffect, useState, useCallback } from "react";
 import { api } from "../api/client";
 
 const KEY = "sokomkononi_users_v1";
+const HYDRATED_AT_KEY = "sokomkononi_users_at";
 const EV = "sokomkononi:users-updated";
 
 const BACKEND_MAX_PAGE_SIZE = 100;
+const USERS_TTL_MS = 60 * 1000; // dakika 1 (page 1, bila filters)
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 // ============================================================
 // LOCAL STORAGE
@@ -35,7 +47,6 @@ function read() {
 function write(list) {
   if (typeof window === "undefined") return;
 
-  // Usiandike / usi-dispatch kama data haijabadilika
   const json = JSON.stringify(list);
   const prev = window.localStorage.getItem(KEY);
   if (prev === json) return;
@@ -177,9 +188,11 @@ export function getUserByEmail(email) {
 }
 
 // ============================================================
-// HYDRATE
+// HYDRATE — cache-first + dedupe
 // ============================================================
-export async function hydrateUsersFromApi(opts = {}, { signal } = {}) {
+let _usersHydratePromise = null;
+
+export async function hydrateUsersFromApi(opts = {}, { signal, force = false } = {}) {
   const {
     page = 1,
     pageSize = 20,
@@ -191,73 +204,124 @@ export async function hydrateUsersFromApi(opts = {}, { signal } = {}) {
 
   const safePageSize = Math.min(pageSize, BACKEND_MAX_PAGE_SIZE);
 
-  const params = new URLSearchParams();
-  params.set("page", String(page));
-  params.set("page_size", String(safePageSize));
-  if (q) params.set("q", q);
-  if (role && role !== "all") params.set("role", role);
-  if (status && status !== "all") params.set("status", status);
-  if (verified && verified !== "all") params.set("verified", verified);
+  // ── Cache-first (page 1 pekee, bila filters) ──────────────
+  const isPlainPage1 =
+    page === 1 &&
+    !q &&
+    role === "all" &&
+    status === "all" &&
+    verified === "all";
 
-  try {
-    const d = await api.get(`/admin/users/?${params.toString()}`, { signal });
-
-    const rawList = Array.isArray(d) ? d : d?.results || [];
-    let normalized = rawList.map(norm).filter(Boolean);
-
-    // Client-side filter (safety net kama backend haitambui)
-    if (verified === "verified") {
-      normalized = normalized.filter((u) => u.isVerified === true);
-    } else if (verified === "unverified") {
-      normalized = normalized.filter((u) => u.isVerified !== true);
+  if (!force && isPlainPage1) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = read();
+    if (existing.length > 0 && Date.now() - lastAt < USERS_TTL_MS) {
+      return {
+        ok: true,
+        count: existing.length,
+        page: 1,
+        pageSize: safePageSize,
+        totalPages: Math.max(1, Math.ceil(existing.length / safePageSize)),
+        hasNext: false,
+        hasPrev: false,
+        cached: true,
+      };
     }
-
-    if (status === "active") {
-      normalized = normalized.filter((u) => u.status === "active");
-    } else if (status === "suspended") {
-      normalized = normalized.filter((u) => u.status === "suspended");
-    }
-
-    if (role && role !== "all") {
-      const target = String(role).toLowerCase();
-      normalized = normalized.filter(
-        (u) => String(u.role).toLowerCase() === target
-      );
-    }
-
-    if (q) {
-      const needle = q.toLowerCase();
-      normalized = normalized.filter(
-        (u) =>
-          u.name?.toLowerCase().includes(needle) ||
-          u.email?.toLowerCase().includes(needle)
-      );
-    }
-
-    const count = Array.isArray(d)
-      ? normalized.length
-      : d?.count ?? normalized.length;
-    const displayCount =
-      Array.isArray(d) || verified !== "all" || status !== "all" || role !== "all" || q
-        ? normalized.length
-        : (d?.count ?? normalized.length);
-    const totalPages = Math.max(1, Math.ceil(displayCount / safePageSize));
-
-    write(normalized);
-
-    return {
-      ok: true,
-      count: displayCount,
-      page,
-      pageSize: safePageSize,
-      totalPages,
-      hasNext: !!d?.next,
-      hasPrev: !!d?.previous,
-    };
-  } catch (err) {
-    if (err?.name === "AbortError") throw err;
-    return { ok: false, error: err };
   }
+
+  // ── Dedupe ya in-flight ──────────────────────────────────
+  if (_usersHydratePromise) return _usersHydratePromise;
+
+  _usersHydratePromise = (async () => {
+    const params = new URLSearchParams();
+    params.set("page", String(page));
+    params.set("page_size", String(safePageSize));
+    if (q) params.set("q", q);
+    if (role && role !== "all") params.set("role", role);
+    if (status && status !== "all") params.set("status", status);
+    if (verified && verified !== "all") params.set("verified", verified);
+
+    try {
+      const d = await api.get(`/admin/users/?${params.toString()}`, { signal });
+
+      const rawList = Array.isArray(d) ? d : d?.results || [];
+      let normalized = rawList.map(norm).filter(Boolean);
+
+      // Client-side filter (safety net kama backend haitambui)
+      if (verified === "verified") {
+        normalized = normalized.filter((u) => u.isVerified === true);
+      } else if (verified === "unverified") {
+        normalized = normalized.filter((u) => u.isVerified !== true);
+      }
+
+      if (status === "active") {
+        normalized = normalized.filter((u) => u.status === "active");
+      } else if (status === "suspended") {
+        normalized = normalized.filter((u) => u.status === "suspended");
+      }
+
+      if (role && role !== "all") {
+        const target = String(role).toLowerCase();
+        normalized = normalized.filter(
+          (u) => String(u.role).toLowerCase() === target
+        );
+      }
+
+      if (q) {
+        const needle = q.toLowerCase();
+        normalized = normalized.filter(
+          (u) =>
+            u.name?.toLowerCase().includes(needle) ||
+            u.email?.toLowerCase().includes(needle)
+        );
+      }
+
+      const count = Array.isArray(d)
+        ? normalized.length
+        : d?.count ?? normalized.length;
+      const displayCount =
+        Array.isArray(d) || verified !== "all" || status !== "all" || role !== "all" || q
+          ? normalized.length
+          : (d?.count ?? normalized.length);
+      const totalPages = Math.max(1, Math.ceil(displayCount / safePageSize));
+
+      write(normalized);
+
+      // Weka timestamp kwa page 1 bila filters
+      if (isPlainPage1) writeTimestamp(HYDRATED_AT_KEY);
+
+      return {
+        ok: true,
+        count: displayCount,
+        page,
+        pageSize: safePageSize,
+        totalPages,
+        hasNext: !!d?.next,
+        hasPrev: !!d?.previous,
+      };
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      // 429: usifute cache; rudisha cache iliyopo.
+      if (err?.status === 429 && read().length > 0 && isPlainPage1) {
+        const existing = read();
+        return {
+          ok: true,
+          count: existing.length,
+          page: 1,
+          pageSize: safePageSize,
+          totalPages: Math.max(1, Math.ceil(existing.length / safePageSize)),
+          hasNext: false,
+          hasPrev: false,
+          cached: true,
+        };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _usersHydratePromise = null;
+    }
+  })();
+
+  return _usersHydratePromise;
 }
 
 // ============================================================
@@ -363,7 +427,6 @@ export async function permanentDeleteUserAsync(id, { reason, confirmText } = {})
   }
 
   try {
-    // body moja kwa moja — api.delete(path, body)
     await api.delete(`/admin/users/${id}/permanent/`, {
       reason: cleanReason,
       confirm_text: cleanConfirm,
@@ -386,19 +449,10 @@ export async function permanentDeleteUserAsync(id, { reason, confirmText } = {})
 // ============================================================
 // HOOKS
 // ============================================================
-let _usersHydratePromise = null;
-function _dedupedUsersHydrate(opts) {
-  if (_usersHydratePromise) return _usersHydratePromise;
-  _usersHydratePromise = hydrateUsersFromApi(opts).finally(() => {
-    _usersHydratePromise = null;
-  });
-  return _usersHydratePromise;
-}
-
 export function useUsers() {
   const [list, setList] = useState(() => read());
   useEffect(() => {
-    _dedupedUsersHydrate({ page: 1, pageSize: BACKEND_MAX_PAGE_SIZE });
+    hydrateUsersFromApi({ page: 1, pageSize: BACKEND_MAX_PAGE_SIZE });
     const sync = () => setList(read());
     window.addEventListener("storage", sync);
     window.addEventListener(EV, sync);
@@ -452,8 +506,7 @@ export function useUsersPaged(initial = {}) {
         setError(res.error);
       }
       return res;
-    },
-    [pageSize]
+    }, [pageSize]
   );
 
   useEffect(() => {

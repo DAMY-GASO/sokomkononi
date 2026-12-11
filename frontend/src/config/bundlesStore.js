@@ -1,23 +1,31 @@
 // ============================================================
 // bundlesStore.js — API-only via /api/bundles/
-// No seeds. Backend is the single source of truth.
 //
-// Marekebisho:
-//  - norm(): code haitumiwi id tena
-//  - toApi(): validityDays, discountPercent, active (sio validity_days,
-//    discount_percent, is_active)
-//  - TYPE_FROM_API: SUCCESS → success (Mafanikio)
+// Marekebisho (cache-first):
+//  - BUNDLES_TTL_MS = dakika 10.
+//  - hydrateBundlesFromApi: cache-first; 429 → cache.
 // ============================================================
 import { useEffect, useState } from "react";
 import { bundlesApi } from "../api/bundles.js";
 import { guarded } from "./hydrateGuard.js";
 
 const KEY = "sokomkononi_bundles_v1";
+const HYDRATED_AT_KEY = "sokomkononi_bundles_at";
 const EV = "sokomkononi:bundles-updated";
 
-// ============================================================
-// STORAGE
-// ============================================================
+const BUNDLES_TTL_MS = 10 * 60 * 1000; // dakika 10
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
+
 function read() {
   if (typeof window === "undefined") return [];
   try {
@@ -36,9 +44,6 @@ function write(list) {
   window.dispatchEvent(new Event(EV));
 }
 
-// ============================================================
-// NORMALIZER
-// ============================================================
 const TYPE_FROM_API = {
   LISTING: "listing",
   LEADING: "leading",
@@ -54,7 +59,7 @@ function norm(raw) {
   if (!raw) return null;
   return {
     id: raw.id,
-    code: raw.code || "", // USIWE raw.id
+    code: raw.code || "",
     type: TYPE_FROM_API[raw.type] || (raw.type || "package").toLowerCase(),
     name: raw.name || { sw: "", en: "" },
     description: raw.description || { sw: "", en: "" },
@@ -67,7 +72,6 @@ function norm(raw) {
     color: raw.color || "night",
     active: raw.active !== false && raw.is_active !== false,
     featured: !!raw.featured,
-    // Takwimu za manunuzi (admin tu; zinakuja zikiwa na 2FA)
     purchasesCount: Number(raw.purchasesCount ?? raw.purchases_count) || 0,
     creditsIssued: Number(raw.creditsIssued ?? raw.credits_issued) || 0,
     creditsIssuedByService:
@@ -87,19 +91,16 @@ function toApi(form) {
     description: form.description,
     price: Number(form.price) || 0,
     credits,
-    validityDays: Number(form.validityDays) || 90, // camelCase
+    validityDays: Number(form.validityDays) || 90,
     services: form.services || [],
-    discountPercent: Number(form.discountPercent) || 0, // camelCase
+    discountPercent: Number(form.discountPercent) || 0,
     icon: form.icon || "Package",
     color: form.color || "night",
-    active: form.active !== false, // active (sio is_active)
+    active: form.active !== false,
     featured: !!form.featured,
   };
 }
 
-// ============================================================
-// SYNCHRONOUS READS
-// ============================================================
 export function getBundles() {
   return read();
 }
@@ -116,31 +117,47 @@ export function getBundlesByType(type) {
   return getActiveBundles().filter((b) => b.type === type);
 }
 
-// ============================================================
-// RESET (kwa testing)
-// ============================================================
 export function resetBundles(list) {
   write(Array.isArray(list) ? list : []);
 }
 
 // ============================================================
-// HYDRATE FROM API
+// HYDRATE — cache-first + dedupe
 // ============================================================
-async function _hydrateBundlesFromApi_impl() {
-  try {
-    const d = await bundlesApi.list({ page_size: 200 });
-    const list = Array.isArray(d) ? d : d?.results || [];
-    const normalized = list.map(norm).filter(Boolean);
-    write(normalized);
-    return { ok: true, count: normalized.length };
-  } catch (err) {
-    return { ok: false, error: err };
+let _bundlesInFlight = null;
+
+async function _hydrateBundlesFromApi_impl({ force = false } = {}) {
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = read();
+    if (existing.length > 0 && Date.now() - lastAt < BUNDLES_TTL_MS) {
+      return { ok: true, cached: true, count: existing.length };
+    }
   }
+
+  if (_bundlesInFlight) return _bundlesInFlight;
+
+  _bundlesInFlight = (async () => {
+    try {
+      const d = await bundlesApi.list({ page_size: 200 });
+      const list = Array.isArray(d) ? d : d?.results || [];
+      const normalized = list.map(norm).filter(Boolean);
+      write(normalized);
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, count: normalized.length };
+    } catch (err) {
+      if (err?.status === 429 && read().length > 0) {
+        return { ok: true, cached: true, count: read().length };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _bundlesInFlight = null;
+    }
+  })();
+
+  return _bundlesInFlight;
 }
 
-// ============================================================
-// ASYNC MUTATIONS
-// ============================================================
 export async function createBundleAsync(form) {
   if (!form?.code?.trim()) {
     return { ok: false, error: new Error("Bundle code/ID required") };
@@ -212,10 +229,6 @@ export async function purchaseBundleAsync(id, ref = "") {
   }
 }
 
-// ============================================================
-// PURCHASE HISTORY (admin) — GET /api/admin/bundles/purchases/
-// Haihifadhiwi kwenye localStorage: ni data ya kusoma tu, inapakiwa kwa ukurasa.
-// ============================================================
 function normPurchase(raw) {
   if (!raw) return null;
   const bundle = raw.bundle || {};
@@ -266,9 +279,6 @@ export async function fetchBundlePurchasesAsync(params = {}) {
   }
 }
 
-// ============================================================
-// HOOKS
-// ============================================================
 export function useBundles() {
   const [list, setList] = useState(() => read());
 
@@ -294,9 +304,6 @@ export function useBundlesByType(type) {
   return useBundles().filter((b) => b.active !== false && b.type === type);
 }
 
-// ============================================================
-// Backwards-compat
-// ============================================================
 export function initializeBundles() {
   return [];
 }

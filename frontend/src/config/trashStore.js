@@ -1,12 +1,10 @@
 // ============================================================
 // trashStore.js — API-only via /api/trash/
 //
-// Marekebisho:
-//  - normOverview: inasoma `protected` flag kutoka backend
-//  - getTrashTypeConfig: inarudisha `isProtected`
-//  - normItem: inasoma `protected` flag kwa kila item
-//  - permanentDeleteTrashItemAsync: inatuma force=true kwenye QUERY
-//  - emptyTrashByTypeAsync / emptyTrashAsync: force=true kwenye QUERY
+// Marekebisho (cache-first):
+//  - TRASH_OVERVIEW_TTL_MS = dakika 5; ITEMS_TTL_MS = dakika 2.
+//  - hydrateTrashOverviewFromApi: cache-first; 429 → cache.
+//  - fetchTrashItemsAsync: cache-first kwa items.
 // ============================================================
 import { useEffect, useState } from "react";
 import { trashApi } from "../api/trash.js";
@@ -14,7 +12,23 @@ import { api } from "../api/client.js";
 
 const OVERVIEW_KEY = "sokomkononi_trash_overview_v1";
 const ITEMS_KEY = "sokomkononi_trash_items_v1";
+const OVERVIEW_AT_KEY = "sokomkononi_trash_overview_at";
+const ITEMS_AT_KEY = "sokomkononi_trash_items_at";
 const EV = "sokomkononi:trash-updated";
+
+const OVERVIEW_TTL_MS = 5 * 60 * 1000; // dakika 5
+const ITEMS_TTL_MS = 2 * 60 * 1000;    // dakika 2
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 export const TRASH_TYPES = [
   { key: "listings",      label: { sw: "Mali", en: "Listings" },          iconKey: "Home",        color: "#FEA406" },
@@ -147,7 +161,6 @@ function normItem(raw, fallbackType) {
   };
 }
 
-// ── Helpers ──────────────────────────────────────────────
 function apiType(key) {
   const bt = readOverview().backendTypes;
   return encodeURIComponent((bt && bt[key]) || key);
@@ -198,7 +211,6 @@ export function getTrashTypeConfig(key) {
   );
 }
 
-// ── Reads ────────────────────────────────────────────────
 export function getTrashOverview() { return readOverview(); }
 export function getTrashTotal() { return readOverview().total; }
 export function hasTrashItems() { return readOverview().total > 0; }
@@ -223,27 +235,79 @@ function setTrashItemsByType(type, list) {
   writeItems({ ...readItems(), [type]: list });
 }
 
-// ── Hydrate ──────────────────────────────────────────────
-export async function hydrateTrashOverviewFromApi() {
-  try {
-    const data = await trashApi.overview();
-    const o = normOverview(data);
-    writeOverview(o);
-    return { ok: true, overview: o };
-  } catch (err) { return { ok: false, error: err }; }
+// ============================================================
+// HYDRATE — cache-first
+// ============================================================
+let _overviewInFlight = null;
+
+export async function hydrateTrashOverviewFromApi({ force = false } = {}) {
+  if (!force) {
+    const lastAt = readTimestamp(OVERVIEW_AT_KEY);
+    const existing = readOverview();
+    if (existing.total > 0 && Date.now() - lastAt < OVERVIEW_TTL_MS) {
+      return { ok: true, overview: existing, cached: true };
+    }
+  }
+
+  if (_overviewInFlight) return _overviewInFlight;
+
+  _overviewInFlight = (async () => {
+    try {
+      const data = await trashApi.overview();
+      const o = normOverview(data);
+      writeOverview(o);
+      writeTimestamp(OVERVIEW_AT_KEY);
+      return { ok: true, overview: o };
+    } catch (err) {
+      if (err?.status === 429 && readOverview().total > 0) {
+        return { ok: true, overview: readOverview(), cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _overviewInFlight = null;
+    }
+  })();
+
+  return _overviewInFlight;
 }
 
-export async function fetchTrashItemsAsync(type) {
-  try {
-    const data = await api.get(`/trash/${apiType(type)}/`);
-    const list = Array.isArray(data) ? data : data?.results || data?.items || [];
-    const normalized = list.map((r) => normItem(r, type)).filter(Boolean);
-    setTrashItemsByType(type, normalized);
-    return { ok: true, items: normalized };
-  } catch (err) { return { ok: false, error: err, items: [] }; }
+const _itemsInFlight = new Map();
+
+export async function fetchTrashItemsAsync(type, { force = false } = {}) {
+  if (!type) return { ok: false, error: new Error("type required"), items: [] };
+
+  if (!force) {
+    const lastAt = readTimestamp(`${ITEMS_AT_KEY}_${type}`);
+    const existing = getTrashItemsByType(type);
+    if (existing.length > 0 && Date.now() - lastAt < ITEMS_TTL_MS) {
+      return { ok: true, items: existing, cached: true };
+    }
+  }
+
+  if (_itemsInFlight.has(type)) return _itemsInFlight.get(type);
+
+  const promise = (async () => {
+    try {
+      const data = await api.get(`/trash/${apiType(type)}/`);
+      const list = Array.isArray(data) ? data : data?.results || data?.items || [];
+      const normalized = list.map((r) => normItem(r, type)).filter(Boolean);
+      setTrashItemsByType(type, normalized);
+      writeTimestamp(`${ITEMS_AT_KEY}_${type}`);
+      return { ok: true, items: normalized };
+    } catch (err) {
+      if (err?.status === 429 && getTrashItemsByType(type).length > 0) {
+        return { ok: true, items: getTrashItemsByType(type), cached: true };
+      }
+      return { ok: false, error: err, items: [] };
+    } finally {
+      _itemsInFlight.delete(type);
+    }
+  })();
+
+  _itemsInFlight.set(type, promise);
+  return promise;
 }
 
-// ── Mutations ────────────────────────────────────────────
 export async function restoreTrashItemAsync(type, id) {
   try {
     await api.post(`/trash/${apiType(type)}/${id}/restore/`, {});
@@ -255,13 +319,11 @@ export async function restoreTrashItemAsync(type, id) {
 
 export async function permanentDeleteTrashItemAsync(type, id) {
   try {
-    // `force=true` kwenye QUERY — DELETE body haisafiri kwa urahisi
     await api.delete(`/trash/${apiType(type)}/${id}/?force=true`);
     setTrashItemsByType(type, getTrashItemsByType(type).filter((i) => i.id !== id));
     writeOverview(adjustCount(readOverview(), type, -1));
     return { ok: true };
   } catch (err) {
-    // onyesha detail kwenye console kwa debugging
     console.error("[trashStore] permanent delete failed:", {
       url: `/trash/${apiType(type)}/${id}/?force=true`,
       status: err?.status,
@@ -279,8 +341,8 @@ export async function emptyTrashByTypeAsync(type) {
     setTrashItemsByType(type, []);
     writeOverview(adjustCount(readOverview(), type, "all"));
     if (data?.skipped) {
-      fetchTrashItemsAsync(type);
-      hydrateTrashOverviewFromApi();
+      fetchTrashItemsAsync(type, { force: true });
+      hydrateTrashOverviewFromApi({ force: true });
     }
     return { ok: true, data };
   } catch (err) { return { ok: false, error: err }; }
@@ -299,12 +361,11 @@ export async function emptyTrashAsync() {
       protectedTypes: readOverview().protectedTypes || [],
       lastUpdated: new Date().toISOString(),
     });
-    hydrateTrashOverviewFromApi();
+    hydrateTrashOverviewFromApi({ force: true });
     return { ok: true, data };
   } catch (err) { return { ok: false, error: err }; }
 }
 
-// ── Hooks ────────────────────────────────────────────────
 export function useTrashOverview() {
   const [o, setO] = useState(() => readOverview());
   useEffect(() => {
@@ -359,7 +420,7 @@ export function useTrashItemsState(type) {
 export function useTrashItems(type) { return useTrashItemsState(type).items; }
 
 // ============================================================
-// RECYCLE BIN — action history
+// RECYCLE BIN
 // ============================================================
 const HISTORY_KEY = "sokomkononi_recycle_history_v1";
 const HISTORY_EV = "sokomkononi:recycle-history-updated";

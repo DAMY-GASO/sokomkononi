@@ -1,17 +1,30 @@
 // ============================================================
 // userCreditsStore.js — API-only via /api/credits/
 //
-// Marekebisho:
-//  - useUserCredits: inasoma upya kila userId inabadilika
-//  - norm: inahakikisha remaining/total ni namba
-//  - getUserCredits: inarudisha null kama userId haipo
-//  - hydrateUserCreditsFromApi: inasafisha data ya userId isiyo sahihi
+// Marekebisho (cache-first):
+//  - CREDITS_TTL_MS = dakika 2.
+//  - hydrateUserCreditsFromApi: cache-first; 429 → cache.
+//  - useUserCredits: hydrate inaheshimu cache.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 
 const KEY = "sokomkononi_user_credits_v1";
+const HYDRATED_AT_KEY = "sokomkononi_user_credits_at";
 const EV = "sokomkononi:user-credits-updated";
+
+const CREDITS_TTL_MS = 2 * 60 * 1000; // dakika 2
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 function read() {
   if (typeof window === "undefined") return {};
@@ -67,17 +80,12 @@ export function checkCredit(userId, service, amount = 1) {
   };
 }
 
-// Backend: POST /credits/consume/ ni user-scoped (IsAuthenticated) na inatumia
-// credits za mtumiaji aliyeingia. Mbadala: /credits/me/consume/. Unaweza kubadilisha
-// kwa VITE_CREDITS_CONSUME_PATH.
 const CONSUME_PATH =
   (typeof import.meta !== "undefined" &&
     import.meta.env &&
     import.meta.env.VITE_CREDITS_CONSUME_PATH) ||
   "/credits/consume/";
 
-// reference (hiari): maelezo mafupi yanayoonekana kwenye "Historia ya Matumizi"
-// (backend inaihifadhi kwenye CreditUsage), mfano "transactions_report".
 export async function consumeCreditAsync(userId, service, amount = 1, reference = "") {
   try {
     const res = await api.post(CONSUME_PATH, {
@@ -85,7 +93,7 @@ export async function consumeCreditAsync(userId, service, amount = 1, reference 
       amount,
       ...(reference ? { reference } : {}),
     });
-    await hydrateUserCreditsFromApi(userId);
+    await hydrateUserCreditsFromApi(userId, { force: true });
     const fresh = getCreditBalance(userId, service);
     return { success: true, remaining: fresh, data: res };
   } catch (err) {
@@ -97,9 +105,6 @@ export async function consumeCreditAsync(userId, service, amount = 1, reference 
   }
 }
 
-/**
- * @deprecated Use consumeCreditAsync — this is fire-and-forget and unsafe.
- */
 export function consumeCredit() {
   console.warn(
     "[userCredits] consumeCredit() is deprecated and now a NO-OP. " +
@@ -108,41 +113,61 @@ export function consumeCredit() {
   return { success: false, remaining: 0, deprecated: true };
 }
 
-export function addBundleCredits() {
-  /* backend credits on purchase */
-}
+export function addBundleCredits() {}
 
 export function hasService(userId, service) {
   const c = getUserCredits(userId);
   return Boolean(c?.services?.includes(service));
 }
 
-export async function hydrateUserCreditsFromApi(userId) {
+let _hydrateInFlight = null;
+
+export async function hydrateUserCreditsFromApi(userId, { force = false } = {}) {
   if (!userId) return { ok: false };
-  try {
-    const [creditsData, servicesData] = await Promise.all([
-      api.get("/credits/"),
-      api.get("/credits/services/").catch(() => []),
-    ]);
-    const list = Array.isArray(creditsData)
-      ? creditsData
-      : creditsData?.results || [];
-    const credits = norm(list);
-    credits.services = Array.isArray(servicesData)
-      ? servicesData.map((s) => s.service_key || s)
-      : [];
-    const all = read();
-    write({ ...all, [userId]: credits });
-    return { ok: true, credits };
-  } catch (err) {
-    return { ok: false, error: err };
+
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = getUserCredits(userId);
+    if (existing && Date.now() - lastAt < CREDITS_TTL_MS) {
+      return { ok: true, credits: existing, cached: true };
+    }
   }
+
+  if (_hydrateInFlight) return _hydrateInFlight;
+
+  _hydrateInFlight = (async () => {
+    try {
+      const [creditsData, servicesData] = await Promise.all([
+        api.get("/credits/"),
+        api.get("/credits/services/").catch(() => []),
+      ]);
+      const list = Array.isArray(creditsData)
+        ? creditsData
+        : creditsData?.results || [];
+      const credits = norm(list);
+      credits.services = Array.isArray(servicesData)
+        ? servicesData.map((s) => s.service_key || s)
+        : [];
+      const all = read();
+      write({ ...all, [userId]: credits });
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, credits };
+    } catch (err) {
+      if (err?.status === 429 && getUserCredits(userId)) {
+        return { ok: true, credits: getUserCredits(userId), cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _hydrateInFlight = null;
+    }
+  })();
+
+  return _hydrateInFlight;
 }
 
 export function useUserCredits(userId) {
   const [c, setC] = useState(() => getUserCredits(userId));
 
-  // Re-read when userId changes
   useEffect(() => {
     setC(getUserCredits(userId));
     if (!userId) return;
@@ -167,9 +192,6 @@ export function useUserCredits(userId) {
 
 export function removeExpiredCredits() {}
 
-// ============================================================
-// waitForCredit — poll for credits after a bundle purchase.
-// ============================================================
 export async function waitForCredit(
   userId,
   service,
@@ -179,7 +201,7 @@ export async function waitForCredit(
     const info = checkCredit(userId, service);
     if (info.hasCredit) return { ok: true, remaining: info.remaining };
     await new Promise((r) => setTimeout(r, intervalMs));
-    await hydrateUserCreditsFromApi(userId).catch(() => {});
+    await hydrateUserCreditsFromApi(userId, { force: true }).catch(() => {});
   }
   const finalInfo = checkCredit(userId, service);
   return { ok: finalInfo.hasCredit, remaining: finalInfo.remaining };

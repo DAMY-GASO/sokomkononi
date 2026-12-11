@@ -1,16 +1,14 @@
 // ============================================================
 // categoriesStore.js
 //
-// Marekebisho:
-//  - Ongeza bulkToggleActiveAsync(keys, active)
-//  - Ongeza bulkTogglePopularAsync(keys, popular)
-//  - Ongeza bulkRemoveCategoriesAsync(keys, listingsByKey)
-//  - listingsCount kutoka backend (`listings_count`) + fetchCategoryStats()
-//  - Server inakataa kufuta category yenye listings (409 HAS_LISTINGS)
-//
-// Marekebisho ya hivi karibuni:
+// Marekebisho (cache-first):
+//  - CATEGORIES_TTL_MS = dakika 60.
+//  - hydrateCategoriesFromApi: cache-first. Kama localStorage ina data
+//    ya dakika 60, usipige API.
+//  - 429: usifute cache; rudisha cache iliyopo.
+//  - Bulk actions, reorder, n.k. zina forceRefresh baada ya mabadiliko.
 //  - tryApi: 404 HAICHUKULIWI kama mafanikio (501 pekee ndiyo local-only)
-//  - reorderCategoriesAsync: inatuma id, si key (backend inalinganisha na id)
+//  - reorderCategoriesAsync: inatuma id, si key
 //  - hydrateCategoriesFromApi: GET ikishindwa, HATUTUMII seed yenye id=null
 // ============================================================
 import { useEffect, useState } from "react";
@@ -44,7 +42,21 @@ export { getPostingConfig };
 
 const STORAGE_KEY = "sokomkononi_categories_v2";
 const LABELS_KEY = "sokomkononi_category_labels_v1";
+const HYDRATED_AT_KEY = "sokomkononi_categories_at";
 const UPDATE_EVENT = "sokomkononi:categories-updated";
+
+const CATEGORIES_TTL_MS = 60 * 60 * 1000; // dakika 60
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 const CATEGORY_TRANSLATIONS = {
   nyumba: {
@@ -352,9 +364,6 @@ async function tryApi(apiCall, { onSuccess, onFail, optimistic, previous }) {
     onSuccess(raw);
     return { ok: true, data: raw };
   } catch (err) {
-    // 501 = backend bado haija-implement endpoint hii — local-only ni sawa.
-    // 404 HAICHUKULIWI kama mafanikio: inaweza kuwa category haipo, au
-    // URL si sahihi. Lazima ionekane kama kosa ili UI isidanganye mtumiaji.
     if (err?.status === 501) {
       console.warn("[categoriesStore] endpoint haipo (501) — local-only");
       return { ok: true, warning: "local_only", data: optimistic };
@@ -386,8 +395,6 @@ function toBackendPayload(category) {
       ...existingExtra,
       name_en: category.label?.en || "",
       description_en: category.description?.en || "",
-      // Andika fields_config TU admin alipoihariri (array). Vinginevyo
-      // category za seed zingefutwa fields zake kwa `[]`.
       ...(Array.isArray(category.fieldsConfig)
         ? { fields_config: category.fieldsConfig }
         : {}),
@@ -497,15 +504,7 @@ export async function updateCategoryImageAsync(key, imageUrl) {
   return updateCategoryAsync(key, { imageUrl });
 }
 
-// ══════════════════════════════════════════════════════════
-// BULK ACTIONS
-// ══════════════════════════════════════════════════════════
-
-/**
- * Bulk enable/disable categories.
- * @param {string[]} keys — category keys
- * @param {boolean} active — true = enable, false = disable
- */
+// ── BULK ACTIONS ─────────────────────────────────────────
 export async function bulkToggleActiveAsync(keys, active) {
   if (!Array.isArray(keys) || keys.length === 0) {
     return { ok: false, error: new Error("keys tupu") };
@@ -522,7 +521,6 @@ export async function bulkToggleActiveAsync(keys, active) {
     return { ok: false, error: new Error("Hakuna category yenye backend id") };
   }
 
-  // Optimistic update
   const updated = current.map((c) =>
     keys.includes(c.key) ? { ...c, active } : c
   );
@@ -535,16 +533,11 @@ export async function bulkToggleActiveAsync(keys, active) {
     );
     return { ok: true, count: res?.count ?? ids.length };
   } catch (err) {
-    saveAll(current); // rollback
+    saveAll(current);
     return { ok: false, error: err };
   }
 }
 
-/**
- * Bulk mark/unmark popular categories.
- * @param {string[]} keys
- * @param {boolean} popular
- */
 export async function bulkTogglePopularAsync(keys, popular) {
   if (!Array.isArray(keys) || keys.length === 0) {
     return { ok: false, error: new Error("keys tupu") };
@@ -578,17 +571,11 @@ export async function bulkTogglePopularAsync(keys, popular) {
   }
 }
 
-/**
- * Bulk delete categories (soft delete).
- * @param {string[]} keys
- * @param {object} listingsByKey — { [key]: count } — kama listings zipo, hazifutwi
- */
 export async function bulkRemoveCategoriesAsync(keys, listingsByKey = {}) {
   if (!Array.isArray(keys) || keys.length === 0) {
     return { ok: false, error: new Error("keys tupu") };
   }
 
-  // Chuja keys zenye listings — hazifutwi
   const blocked = [];
   const deletable = [];
   for (const k of keys) {
@@ -612,7 +599,6 @@ export async function bulkRemoveCategoriesAsync(keys, listingsByKey = {}) {
   }
   const ids = Array.from(idByKey.values());
 
-  // Optimistic — ondoa locally
   saveAll(current.filter((c) => !deletable.includes(c.key)));
 
   if (ids.length === 0) {
@@ -621,7 +607,6 @@ export async function bulkRemoveCategoriesAsync(keys, listingsByKey = {}) {
 
   try {
     const res = await categoriesApi.bulk("delete", ids);
-    // Server ni chanzo cha ukweli: inaweza kuruka categories zenye listings
     const skippedIds = new Set(
       (Array.isArray(res?.skipped) ? res.skipped : []).map((x) => String(x.id))
     );
@@ -643,8 +628,7 @@ export async function bulkRemoveCategoriesAsync(keys, listingsByKey = {}) {
       blocked,
     };
   } catch (err) {
-    saveAll(current); // rollback
-    // 409 HAS_LISTINGS — server imekataa zote
+    saveAll(current);
     const skipped = err?.data?.skipped || err?.body?.skipped || [];
     for (const x of skipped) {
       const c = current.find((cc) => String(cc.id) === String(x.id));
@@ -654,10 +638,6 @@ export async function bulkRemoveCategoriesAsync(keys, listingsByKey = {}) {
   }
 }
 
-// ══════════════════════════════════════════════════════════
-// STATS — GET /categories/stats/?days=N
-// Inarudisha { available, categories:[{id,slug,total,new_recent,views,by_status}], totals }
-// ══════════════════════════════════════════════════════════
 export async function fetchCategoryStats(days = 30) {
   try {
     const data = await api.get(`/categories/stats/?days=${Number(days) || 30}`);
@@ -667,9 +647,6 @@ export async function fetchCategoryStats(days = 30) {
   }
 }
 
-// ══════════════════════════════════════════════════════════
-// REORDER
-// ══════════════════════════════════════════════════════════
 export async function reorderCategoriesAsync(newOrder) {
   const order = (Array.isArray(newOrder) ? newOrder : []).map((item) =>
     typeof item === "string" ? item : item.key
@@ -686,9 +663,6 @@ export async function reorderCategoriesAsync(newOrder) {
 
   saveAll(updated);
 
-  // Backend inalinganisha na id. Key (mfano "nyumba") si slug
-  // ("nyumba-majengo") wala name ("Nyumba & Majengo"), kwa hiyo
-  // tukituma key, kupanga kunaruka kimya. Tunatuma id.
   const byKey = new Map(current.map((c) => [c.key, c]));
   const orderIds = order.map((k) => byKey.get(k)?.id ?? k);
 
@@ -696,11 +670,9 @@ export async function reorderCategoriesAsync(newOrder) {
     await categoriesApi.reorder(orderIds);
     return { ok: true };
   } catch (err) {
-    // 405 = endpoint haipo; 501 = bado haija-implement. 404 ni kosa
-    // halisi (labda route si sahihi) — tusiiangalie kama local-only.
     if (err?.status === 405 || err?.status === 501) {
       console.warn("[categoriesStore] /reorder/ haipo — local-only");
-      saveAll(current); // rollback local
+      saveAll(current);
       return { ok: false, warning: "local_only", error: err };
     }
     saveAll(current);
@@ -791,7 +763,6 @@ function normalizeCategoryFromApi(raw) {
     !Array.isArray(raw.extra)
       ? raw.extra
       : {};
-  // null = haijawahi kuhaririwa (tumia seed); [] = admin ameondoa fields zote
   const fieldsConfig = Array.isArray(extraData.fields_config)
     ? extraData.fields_config
     : null;
@@ -830,7 +801,6 @@ function normalizeCategoryFromApi(raw) {
     isPopular: !!raw.is_popular,
     active: raw.is_active !== false,
     ordering: raw.ordering ?? 0,
-    // null = backend haijatuma (toleo la zamani) → UI itatumia fallback
     listingsCount:
       raw.listings_count === undefined || raw.listings_count === null
         ? null
@@ -861,68 +831,80 @@ function preserveExtras(optimistic, fromApi) {
   };
 }
 
-export async function hydrateCategoriesFromApi() {
-  try {
-    const data = await categoriesApi.list({ page_size: 100 });
-    const rawList = Array.isArray(data) ? data : data?.results || [];
-    if (!rawList.length) {
-      const everHydrated = window?.localStorage?.getItem(
-        "sokomkononi_categories_ever_hydrated"
-      ) === "1";
-      if (everHydrated) {
-        saveAll([]);
-        return { source: "empty", count: 0 };
-      }
-      const seeded = initializeCategories();
-      return { source: "seed", count: seeded.length };
+// ============================================================
+// HYDRATE — cache-first + dedupe
+// ============================================================
+let _categoriesInFlight = null;
+
+export async function hydrateCategoriesFromApi({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 60 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = getCategories();
+    if (existing.length > 0 && Date.now() - lastAt < CATEGORIES_TTL_MS) {
+      return { source: "cache", count: existing.length, age: Date.now() - lastAt };
     }
-    try { window.localStorage.setItem("sokomkononi_categories_ever_hydrated", "1"); } catch {}
-
-    const seen = new Map();
-    rawList.forEach((raw) => {
-      const normalized = normalizeCategoryFromApi(raw);
-      if (!normalized) return;
-      if (!seen.has(normalized.key)) {
-        seen.set(normalized.key, normalized);
-      }
-    });
-    const normalized = Array.from(seen.values());
-
-    const merged = normalized;
-
-    merged.sort((a, b) => {
-      const ao = a.ordering ?? 999;
-      const bo = b.ordering ?? 999;
-      if (ao !== bo) return ao - bo;
-      return String(a.key).localeCompare(String(b.key));
-    });
-
-    saveAll(merged);
-    return { source: "api+seed", count: merged.length };
-  } catch (err) {
-    // GET imeshindwa: HATUTUMII seed yenye id=null kama list ya kuhariri.
-    // Seed ina id=null, na edit zake hazihifadhiwi backend. Tunabadilisha
-    // list kuwa tupu ili UI ionyeshe kosa na kuzima kitufe cha Hariri.
-    console.warn("[categoriesStore] hydrate failed:", err);
-    saveAll([]);
-    return { source: "error", count: 0, error: err };
   }
-}
 
-let _categoriesHydratePromise = null;
-function _dedupedCategoriesHydrate() {
-  if (_categoriesHydratePromise) return _categoriesHydratePromise;
-  _categoriesHydratePromise = hydrateCategoriesFromApi().finally(() => {
-    _categoriesHydratePromise = null;
-  });
-  return _categoriesHydratePromise;
+  if (_categoriesInFlight) return _categoriesInFlight;
+
+  _categoriesInFlight = (async () => {
+    try {
+      const data = await categoriesApi.list({ page_size: 100 });
+      const rawList = Array.isArray(data) ? data : data?.results || [];
+      if (!rawList.length) {
+        const everHydrated = window?.localStorage?.getItem(
+          "sokomkononi_categories_ever_hydrated"
+        ) === "1";
+        if (everHydrated) {
+          saveAll([]);
+          return { source: "empty", count: 0 };
+        }
+        const seeded = initializeCategories();
+        return { source: "seed", count: seeded.length };
+      }
+      try { window.localStorage.setItem("sokomkononi_categories_ever_hydrated", "1"); } catch {}
+
+      const seen = new Map();
+      rawList.forEach((raw) => {
+        const normalized = normalizeCategoryFromApi(raw);
+        if (!normalized) return;
+        if (!seen.has(normalized.key)) seen.set(normalized.key, normalized);
+      });
+      const normalized = Array.from(seen.values());
+
+      normalized.sort((a, b) => {
+        const ao = a.ordering ?? 999;
+        const bo = b.ordering ?? 999;
+        if (ao !== bo) return ao - bo;
+        return String(a.key).localeCompare(String(b.key));
+      });
+
+      saveAll(normalized);
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { source: "api", count: normalized.length, age: 0 };
+    } catch (err) {
+      console.warn("[categoriesStore] hydrate failed:", err);
+      // 429: usifute cache; rudisha cache iliyopo.
+      const cached = getCategories();
+      if (err?.status === 429 && cached.length > 0) {
+        return { source: "cache-429", count: cached.length, age: Date.now() - readTimestamp(HYDRATED_AT_KEY) };
+      }
+      saveAll([]);
+      return { source: "error", count: 0, error: err };
+    } finally {
+      _categoriesInFlight = null;
+    }
+  })();
+
+  return _categoriesInFlight;
 }
 
 export function useCategories() {
   const [list, setList] = useState(() => getCategories());
   useEffect(() => {
     if (getCategories().length === 0) initializeCategories();
-    _dedupedCategoriesHydrate();
+    hydrateCategoriesFromApi();
     const sync = () => setList(getCategories());
     window.addEventListener("storage", sync);
     window.addEventListener(UPDATE_EVENT, sync);

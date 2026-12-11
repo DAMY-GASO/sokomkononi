@@ -1,28 +1,11 @@
 // ============================================================
 // notificationsStore.js — API-only via /api/notifications/
-// Backend ni single source of truth. Hakuna local simulations.
 //
-// Marekebisho:
-//  - resolveNotificationRoute: inashughulikia admin (audience === "admin")
-//    kwa kutumia `notif.link` (action_url) moja kwa moja.
-//  - SASISHO: Ongeza handling ya NotificationType ZOTE kutoka
-//    apps/notifications/models.py — hakuna type inayoanguka kwenye
-//    default isivyo sahihi.
-//  - Fallback smart kwa types zisizojulikana.
-//  - MPYA: resolveNotificationSide() — "buyer" | "seller" | "both"
-//  - MPYA: LISTING_PAYMENT_REQUESTED ina ?id=<relatedId>
-//  - MPYA: LISTING_* kwa seller → /dashboard/listings (sio /mali/<id>)
-//
-// Marekebisho ya hivi karibuni (kupotea/kurejea):
-//  - hydrateNotificationsFromApi INAUNGANISHA na local badala ya
-//    kufuta list yote. Backend ikirudisha 100 tu (pagination) au
-//    ikaacha baadhi (race), local haipotei.
-//  - write() haifuti data kama localStorage imejaa — list ya zamani
-//    inabaki, UI haidanganyi.
-//  - deletedSet ina slice(-2000) badala ya -500, ili id za zamani
-//    zisipotee.
-//  - removeNotificationAsync inarudisha soft:true kama kosa wazi,
-//    si mafanikio ya kimya.
+// Marekebisho (cache-first):
+//  - NOTIFICATIONS_TTL_MS = dakika 1.
+//  - hydrateNotificationsFromApi: cache-first; 429 → cache.
+//  - Polling ya 60s inaendelea, lakini cache-first inaheshimu TTL.
+//  - Merge na local (badala ya kufuta) ili notifications zisipotee.
 // ============================================================
 import { useEffect, useState } from "react";
 import { notificationsApi } from "../api/notifications.js";
@@ -31,13 +14,26 @@ import { URL_TO_STATE } from "./dashboardRoutes.js";
 
 const KEY = "sokomkononi_notifications_v1";
 const DELETED_KEY = "sokomkononi_notifications_deleted_v1";
+const HYDRATED_AT_KEY = "sokomkononi_notifications_at";
 const EV = "sokomkononi:notifications-updated";
 
-// Kikomo cha id za notifications zilizofutwa. -500 ilikuwa ndogo
-// sana — mtumiaji akifuta >500 kwa muda, id za zamani zinapotea na
-// notifications zilizofutwa zinaweza kurejea kwenye hydrate.
+const NOTIFICATIONS_TTL_MS = 60 * 1000; // dakika 1
 const DELETED_MAX = 2000;
 
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
+
+// ============================================================
+// DELETED SET
+// ============================================================
 function readDeletedSet() {
   if (typeof window === "undefined") return new Set();
   try {
@@ -76,7 +72,7 @@ export function clearDeletedNotifications() {
 }
 
 // ============================================================
-// MAP NOTIFICATION TYPE → UI TYPE (icon + color)
+// TYPE MAPPING
 // ============================================================
 function mapNotificationType(rawType) {
   const t = String(rawType || "").toUpperCase();
@@ -134,9 +130,6 @@ function mapNotificationType(rawType) {
   return "system";
 }
 
-// ============================================================
-// TYPE_TO_TARGET — used for admin
-// ============================================================
 const TYPE_TO_TARGET = {
   LISTING_CREATED: "moderation",
   LISTING_APPROVED: "moderation",
@@ -181,6 +174,9 @@ const TYPE_TO_TARGET = {
   SEARCH_ALERT: "listings",
 };
 
+// ============================================================
+// STORAGE
+// ============================================================
 function read() {
   if (typeof window === "undefined") return [];
   try {
@@ -199,25 +195,20 @@ function write(list) {
     window.localStorage.setItem(KEY, JSON.stringify(list));
   } catch (e) {
     console.warn("[store] localStorage write failed (quota?):", e);
-    // Jaribu kuandika list iliyopunguzwa. Kama haitawezekana,
-    // USIBADILISHE chochote — list ya zamani inabaki. Hii inazuia
-    // UI kuonyesha list tupu au isiyo sawa kwa mtumiaji mwenye
-    // quota imejaa.
     if (Array.isArray(list) && list.length > 100) {
       try {
         window.localStorage.setItem(KEY, JSON.stringify(list.slice(0, 100)));
       } catch {
-        return; // give up — list ya zamani inabaki
+        return;
       }
     } else {
-      return; // give up — list ya zamani inabaki
+      return;
     }
   }
   window.dispatchEvent(new Event(EV));
 }
 
 function sortNewest(list) {
-  // Tumia id kama tiebreaker ya mwisho — backend ina -created_at, -id
   return [...list].sort((a, b) => {
     const ta = new Date(a.at).getTime();
     const tb = new Date(b.at).getTime();
@@ -251,38 +242,59 @@ function norm(raw) {
   };
 }
 
-export async function hydrateNotificationsFromApi() {
-  try {
-    const data = await notificationsApi.list({ page_size: 100 });
-    const rawList = Array.isArray(data) ? data : data?.results || [];
-    const deleted = readDeletedSet();
-    const normalized = rawList
-      .map(norm)
-      .filter(Boolean)
-      .filter((n) => !deleted.has(String(n.id)));
+// ============================================================
+// HYDRATE — cache-first + dedupe
+// ============================================================
+let _notificationsHydratePromise = null;
 
-    // UNGANISHA na local badala ya kufuta list yote.
-    // Backend inaweza kurudisha 100 tu (pagination) au kuacha baadhi
-    // (race, network). Tukiifuta local, notifications zinaonekana
-    // "zinapotea kisha zinarejea" kila poll (dakika 1).
-    //
-    // Backend ni chanzo cha ukweli kwa records ZILIZOPO (tunasasisha
-    // read state, side, n.k.), lakini HATUFUTI records za local
-    // ambazo backend haikuzirudisha kwenye page hii.
+export async function hydrateNotificationsFromApi({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 1 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
     const existing = read();
-    const byId = new Map();
-    for (const n of existing) byId.set(String(n.id), n);
-    for (const n of normalized) byId.set(String(n.id), n);
-    const merged = Array.from(byId.values())
-      .filter((n) => !deleted.has(String(n.id)));
-
-    write(sortNewest(merged));
-    return { ok: true, count: merged.length };
-  } catch (err) {
-    return { ok: false, error: err };
+    if (existing.length > 0 && Date.now() - lastAt < NOTIFICATIONS_TTL_MS) {
+      return { ok: true, count: existing.length, cached: true };
+    }
   }
+
+  if (_notificationsHydratePromise) return _notificationsHydratePromise;
+
+  _notificationsHydratePromise = (async () => {
+    try {
+      const data = await notificationsApi.list({ page_size: 100 });
+      const rawList = Array.isArray(data) ? data : data?.results || [];
+      const deleted = readDeletedSet();
+      const normalized = rawList
+        .map(norm)
+        .filter(Boolean)
+        .filter((n) => !deleted.has(String(n.id)));
+
+      const existing = read();
+      const byId = new Map();
+      for (const n of existing) byId.set(String(n.id), n);
+      for (const n of normalized) byId.set(String(n.id), n);
+      const merged = Array.from(byId.values())
+        .filter((n) => !deleted.has(String(n.id)));
+
+      write(sortNewest(merged));
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, count: merged.length };
+    } catch (err) {
+      if (err?.status === 429 && read().length > 0) {
+        return { ok: true, count: read().length, cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _notificationsHydratePromise = null;
+    }
+  })();
+
+  return _notificationsHydratePromise;
 }
 
+// ============================================================
+// READS
+// ============================================================
 export function getNotifications(audience) {
   const all = sortNewest(read());
   if (audience === "admin") {
@@ -298,6 +310,9 @@ export function getUnreadCount(audience) {
   return getNotifications(audience).filter((n) => !n.read).length;
 }
 
+// ============================================================
+// MUTATIONS
+// ============================================================
 export async function markNotificationReadAsync(id) {
   try {
     await notificationsApi.markRead(id);
@@ -332,15 +347,11 @@ export async function markAllNotificationsReadAsync(audience) {
 
 export async function removeNotificationAsync(id) {
   markDeleted(id);
-  // Futa local mara moja ili UI ionyeshe imefutwa.
   write(read().filter((n) => n.id !== id));
   try {
     await notificationsApi.hardRemove(id);
     return { ok: true };
   } catch (err) {
-    // Backend imeshindwa. Notification imefutwa local, na markDeleted
-    // itaichuja kwenye hydrate. Hii inaonyesha kosa wazi badala ya
-    // "soft: true" iliyofichwa — mtumiaji ajue haijafutwa backend.
     return { ok: false, error: err, soft: true };
   }
 }
@@ -366,7 +377,6 @@ export async function clearNotificationsAsync(audience) {
     return n.audience !== target;
   });
   write(remaining);
-  // soft: zimefichwa kwenye kifaa hiki lakini seva haikujibu
   return { ok: true, soft: serverFailed };
 }
 
@@ -399,7 +409,7 @@ export async function notifyAdminAboutDeletion(listing) {
     };
 
     const res = await notificationsApi.notifyAdmin(payload);
-    await hydrateNotificationsFromApi();
+    await hydrateNotificationsFromApi({ force: true });
     return { ok: true, data: res };
   } catch (err) {
     console.error("[notifyAdminAboutDeletion] failed:", err);
@@ -407,29 +417,25 @@ export async function notifyAdminAboutDeletion(listing) {
   }
 }
 
-let _notificationsHydratePromise = null;
-function _dedupedHydrate() {
-  if (_notificationsHydratePromise) return _notificationsHydratePromise;
-  _notificationsHydratePromise = hydrateNotificationsFromApi().finally(() => {
-    _notificationsHydratePromise = null;
-  });
-  return _notificationsHydratePromise;
-}
-
-// ── Polling ya pamoja (kila hook instance haianzishi timer yake) ──
-// Taarifa mpya zilikuwa zinaingia tu ukifungua/ukirefresh ukurasa.
+// ============================================================
+// POLLING (shared timer)
+// ============================================================
 const POLL_MS = 60000;
 let _pollSubs = 0;
 let _pollTimer = null;
 const _onVisible = () => {
-  if (document.visibilityState === "visible") _dedupedHydrate();
+  if (document.visibilityState === "visible") {
+    hydrateNotificationsFromApi({ force: true });
+  }
 };
 function startPolling() {
   if (typeof window === "undefined") return;
   _pollSubs += 1;
   if (_pollSubs > 1) return;
-  // Hatuangalii visibility hapa ili browser alerts ziweze kufika tab ikiwa background
-  _pollTimer = setInterval(() => _dedupedHydrate(), POLL_MS);
+  _pollTimer = setInterval(
+    () => hydrateNotificationsFromApi({ force: true }),
+    POLL_MS
+  );
   document.addEventListener("visibilitychange", _onVisible);
 }
 function stopPolling() {
@@ -440,12 +446,15 @@ function stopPolling() {
   document.removeEventListener("visibilitychange", _onVisible);
 }
 
+// ============================================================
+// HOOKS
+// ============================================================
 export function useNotifications(audience, enabled = true) {
   const [all, setAll] = useState(() => read());
 
   useEffect(() => {
     if (!enabled) return undefined;
-    _dedupedHydrate();
+    hydrateNotificationsFromApi();
     startPolling();
     const sync = () => setAll(read());
     window.addEventListener("storage", sync);
@@ -487,10 +496,8 @@ export function getLocalizedField(field, lang = "sw") {
 }
 
 // ============================================================
-// RESOLVE NOTIFICATION SIDE — "buyer" | "seller" | "both"
+// RESOLVE NOTIFICATION SIDE
 // ============================================================
-// Daraja la muda hadi backend ipitishe `side` kila mahali.
-// Thibitisha kila type dhidi ya mahali inapotengenezwa (nani anapokea).
 const SELLER_ONLY_TYPES = new Set([
   "NEW_OFFER",
   "RESERVATION_CREATED",
@@ -502,8 +509,6 @@ const BUYER_ONLY_TYPES = new Set(["WAITING_LIST_JOINED"]);
 export function resolveNotificationSide(notif) {
   if (!notif) return "both";
 
-  // Backend ikisema wazi buyer/seller, hiyo ndiyo ya mwisho.
-  // ("both" ni default ya zamani, kwa hiyo inaendelea na heuristics.)
   if (notif.side === "buyer" || notif.side === "seller") return notif.side;
 
   const rawType = String(notif.rawType || notif.type || "").toUpperCase();
@@ -514,7 +519,6 @@ export function resolveNotificationSide(notif) {
   if (SELLER_ONLY_TYPES.has(type)) return "seller";
   if (BUYER_ONLY_TYPES.has(type)) return "buyer";
 
-  // ── SELLER-ONLY ──────────────────────────────────────────
   if (
     type.startsWith("LISTING_") ||
     type === "SUCCESS_FEE_PAID" ||
@@ -528,7 +532,6 @@ export function resolveNotificationSide(notif) {
     return "seller";
   }
 
-  // ── BUYER-ONLY ───────────────────────────────────────────
   if (
     type === "PRICE_DROP" ||
     type === "SEARCH_ALERT" ||
@@ -537,7 +540,6 @@ export function resolveNotificationSide(notif) {
     return "buyer";
   }
 
-  // ── BOTH ─────────────────────────────────────────────────
   if (
     type.includes("DEAL") ||
     type.includes("OFFER") ||
@@ -556,7 +558,6 @@ export function resolveNotificationSide(notif) {
     return "both";
   }
 
-  // ── ACCOUNT / VERIFICATION — both ────────────────────────
   if (
     type.includes("VERIFICATION") ||
     type.includes("ACCOUNT_") ||
@@ -567,7 +568,6 @@ export function resolveNotificationSide(notif) {
     return "both";
   }
 
-  // ── Fallback kwa `related_object_type` ───────────────────
   if (relatedType === "listing") return "seller";
   if (relatedType === "dealroom" || relatedType === "deal_room") return "both";
   if (relatedType === "conversation" || relatedType === "message") return "both";
@@ -582,12 +582,10 @@ function isFrontendPath(url) {
   if (typeof url !== "string" || !url) return false;
   if (!url.startsWith("/") || url.startsWith("//")) return false;
   if (url.startsWith("/api/")) return false;
-  // Link za admin hazifunguki kwa user (zinaenda NotFound)
   if (url.startsWith("/dashboard/admin") || url.startsWith(ADMIN_PATH)) return false;
   return true;
 }
 
-// Backend huandika /dashboard/...; kwa buyer zigeuze kuwa /dashboard/buyer/...
 function adaptLinkToSide(url, side) {
   if (
     side === "buyer" &&
@@ -608,7 +606,6 @@ function knownRoute(path) {
   );
 }
 
-// Njia ikiwa haipo kwenye router, rudi kwenye ukurasa wa taarifa (si NotFound)
 export function resolveNotificationRoute(notif, side = "seller") {
   const route = resolveRouteRaw(notif, side);
   if (side === "admin" || notif?.audience === "admin") return route;
@@ -619,7 +616,6 @@ export function resolveNotificationRoute(notif, side = "seller") {
 function resolveRouteRaw(notif, side) {
   if (!notif) return "/dashboard/notifications";
 
-  // ── ADMIN — tumia `link` (action_url) moja kwa moja ──
   if (side === "admin" || notif.audience === "admin") {
     if (notif.link) return notif.link;
     return `${ADMIN_PATH}/notifications`;
@@ -633,8 +629,6 @@ function resolveRouteRaw(notif, side) {
   const relatedId = meta.related_object_id;
   const relatedType = String(meta.related_object_type || "").toLowerCase();
 
-  // Notification za zamani zina id ya transaction/reservation, si ya deal room —
-  // usiipitishe kama ?deal= (ingefungua deal isiyo sahihi).
   const idIsNotDeal =
     /transaction|reservation|inspection/.test(relatedType);
   const withQuery = (base, key) =>
@@ -642,25 +636,21 @@ function resolveRouteRaw(notif, side) {
       ? `${base}?${key}=${encodeURIComponent(relatedId)}`
       : base;
 
-  // ── Link ya backend (action_url) ina kipaumbele, ikiwa ni ya frontend ──
   if (isFrontendPath(notif.link)) {
     const adapted = adaptLinkToSide(notif.link, side);
     if (knownRoute(adapted)) return adapted;
   }
 
-  // ── Support / feedback: tegemea related_object_type, si type tu ──
   if (relatedType === "ticket") return withQuery(`${prefix}/safety`, "ticket");
   if (relatedType === "feedback") return withQuery(`${prefix}/feedback`, "id");
 
   switch (type) {
-    // ── Listing-specific (buyer view) ──
     case "PRICE_DROP":
     case "SEARCH_ALERT":
       return relatedId != null
         ? `/mali/${relatedId}`
         : `${prefix}/notifications`;
 
-    // ── Listing management (seller view) ──
     case "LISTING_CREATED":
     case "LISTING_APPROVED":
     case "LISTING_REJECTED":
@@ -681,7 +671,6 @@ function resolveRouteRaw(notif, side) {
     case "SUCCESS_FEE_PAID":
       return `${prefix}/listings`;
 
-    // ── Messages ──
     case "MESSAGE_RECEIVED":
     case "MESSAGE":
     case "NEW_MESSAGE":
@@ -689,7 +678,6 @@ function resolveRouteRaw(notif, side) {
         ? withQuery(`${prefix}/deals`, "deal")
         : `${prefix}/deals`;
 
-    // ── Deals / Transactions ──
     case "DEAL_ROOM_CREATED":
     case "DEAL_ROOM":
     case "NEW_DEAL_ROOM":
@@ -719,11 +707,9 @@ function resolveRouteRaw(notif, side) {
     case "SELLER_CONFIRMED":
       return withQuery(`${prefix}/deals`, "deal");
 
-    // ── Payments / Bundles ──
     case "BUNDLE_PURCHASED":
       return `${prefix}/transactions`;
 
-    // ── Promotions ──
     case "BOOST_PURCHASED":
     case "BOOST_ACTIVATED":
       return side === "buyer" ? `${prefix}/notifications` : `${prefix}/boost`;
@@ -734,14 +720,12 @@ function resolveRouteRaw(notif, side) {
     case "ADVERTISEMENT_PURCHASED":
       return side === "buyer" ? `${prefix}/notifications` : `${prefix}/advertise`;
 
-    // ── Waiting list ──
     case "WAITING_LIST_JOINED":
     case "WAITING_LIST_AVAILABLE":
       return side === "buyer"
         ? "/dashboard/buyer/waiting"
         : `${prefix}/notifications`;
 
-    // ── Verification / Account ──
     case "VERIFICATION_REQUEST":
     case "ACCOUNT_VERIFIED":
     case "ACCOUNT_REJECTED":
@@ -751,7 +735,6 @@ function resolveRouteRaw(notif, side) {
     case "ACCOUNT_DELETED":
       return `${prefix}/notifications`;
 
-    // ── Reports / Tickets / Support ──
     case "DEAL_REPORT":
     case "REPORT_CREATED":
     case "REPORT_RESOLVED":
@@ -764,17 +747,14 @@ function resolveRouteRaw(notif, side) {
     case "SUPPORT_REPLIED":
       return `${prefix}/safety`;
 
-    // ── Feedback ──
     case "FEEDBACK_RECEIVED":
     case "FEEDBACK_REPLIED":
     case "FEEDBACK_RESOLVED":
       return `${prefix}/feedback`;
 
-    // ── GENERAL ──
     case "GENERAL":
       return `${prefix}/notifications`;
 
-    // ── FALLBACK SMART ──
     default:
       if (
         type.includes("REPORT") ||
@@ -814,7 +794,7 @@ function resolveRouteRaw(notif, side) {
 }
 
 // ============================================================
-// CTA KEY — kwa button label
+// CTA KEY
 // ============================================================
 export function notificationCtaKey(notif) {
   const rawType = String(notif?.rawType || notif?.type || "").toUpperCase();

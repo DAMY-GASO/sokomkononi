@@ -1,21 +1,33 @@
 // ============================================================
 // savedStore.js — API-backed favourites.
-// Endpoints (per backend guide):
-//   GET    /saved/                     list my saves (paginated)
-//   POST   /saved/                     {listing} — idempotent save
-//   POST   /saved/toggle/              {listing} — flip; returns {saved, saved_ids, data}
-//   DELETE /saved/listing/{listing_id}/ remove by listing id
-//   DELETE /saved/{saved_id}/          remove by saved record id
+//
+// Marekebisho (cache-first):
+//  - SAVED_TTL_MS = dakika 5.
+//  - hydrateSavedFromApi: cache-first; 429 → cache.
+//  - useSavedIds: hydrate inaheshimu cache.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api, getAccessToken } from "../api/client";
 
 const IDS_KEY = "sokomkononi_saved_v1";
 const SNAP_KEY = "sokomkononi_saved_snapshots_v1";
+const HYDRATED_AT_KEY = "sokomkononi_saved_at";
 const EV = "sokomkononi:saved-updated";
 const SNAP_EV = "sokomkononi:saved-snapshots-updated";
 
-/* ── Storage helpers ─────────────────────────────────────── */
+const SAVED_TTL_MS = 5 * 60 * 1000; // dakika 5
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
+
 function readIds() {
   if (typeof window === "undefined") return [];
   try {
@@ -57,16 +69,28 @@ function isAuthed() {
   catch { return false; }
 }
 
-/* ── Sync reads ──────────────────────────────────────────── */
 export function getSavedIds() { return readIds(); }
 export function getSnapshots() { return readSnaps(); }
 export function getSnapshot(id) { return readSnaps()[String(id)] || null; }
 export function isSaved(id) { return readIds().some((x) => x === String(id)); }
 
-/* ── Hydrate from API ────────────────────────────────────── */
+// ============================================================
+// HYDRATE — cache-first + dedupe
+// ============================================================
 let _hydratePromise = null;
-export async function hydrateSavedFromApi() {
+
+export async function hydrateSavedFromApi({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 5 zilizopita, usipige API.
+  if (!force && isAuthed()) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = readIds();
+    if (existing.length > 0 && Date.now() - lastAt < SAVED_TTL_MS) {
+      return { ok: true, count: existing.length, source: "cache", age: Date.now() - lastAt };
+    }
+  }
+
   if (_hydratePromise) return _hydratePromise;
+
   _hydratePromise = (async () => {
     if (!isAuthed()) {
       writeIds([]);
@@ -92,6 +116,7 @@ export async function hydrateSavedFromApi() {
       }
       writeIds(ids);
       writeSnaps(snaps);
+      writeTimestamp(HYDRATED_AT_KEY);
       return { ok: true, count: ids.length, source: "api" };
     } catch (err) {
       if (err?.status === 401 || err?.status === 403) {
@@ -99,22 +124,26 @@ export async function hydrateSavedFromApi() {
         writeSnaps({});
         return { ok: true, count: 0, source: "unauthenticated" };
       }
+      // 429: usifute cache.
+      if (err?.status === 429 && readIds().length > 0) {
+        return { ok: true, count: readIds().length, source: "cache-429" };
+      }
       console.warn("[savedStore] hydrate failed:", err);
       return { ok: false, error: err, count: getSavedIds().length };
     } finally {
       _hydratePromise = null;
     }
   })();
+
   return _hydratePromise;
 }
 
-/* ═══════════════════════════════════════════════════════════
-   TOGGLE — uses /toggle/ as primary, falls back gracefully
-   ═══════════════════════════════════════════════════════════ */
+// ============================================================
+// TOGGLE
+// ============================================================
 export async function toggleSaved(id, listing = null) {
   if (id == null) return { ok: false, error: new Error("No listing id") };
 
-  // ── Auth gate ────────────────────────────────────────────
   if (!isAuthed()) {
     dispatchToast("info",
       "Ingia kwanza ili kuhifadhi / Please log in to save listings.");
@@ -125,13 +154,11 @@ export async function toggleSaved(id, listing = null) {
   const before = readIds();
   const wasSaved = before.includes(listingId);
 
-  // ── Optimistic flip ──────────────────────────────────────
   const next = wasSaved
     ? before.filter((x) => x !== listingId)
     : [...before, listingId];
   writeIds(next);
 
-  // If we have a listing object, remember the snapshot immediately
   if (listing && !wasSaved) {
     const snaps = readSnaps();
     snaps[listingId] = {
@@ -143,20 +170,13 @@ export async function toggleSaved(id, listing = null) {
     writeSnaps(snaps);
   }
 
-  // ── Call /toggle/ ────────────────────────────────────────
   try {
     const raw = await api.post("/saved/toggle/", { listing: Number(id) });
-
-    // Backend returns:
-    //   { saved: true|false, saved_ids?: [...], data?: {...} }
     const serverSaved = raw?.saved;
 
-    // If the server explicitly tells us its full list, use it — this
-    // heals any local drift (e.g. another device saved/unsaved).
     if (Array.isArray(raw?.saved_ids)) {
       writeIds(raw.saved_ids);
     } else if (typeof serverSaved === "boolean" && serverSaved !== !wasSaved) {
-      // Server disagreed with our optimistic guess — correct it
       writeIds(
         serverSaved
           ? [...before, listingId]
@@ -164,7 +184,6 @@ export async function toggleSaved(id, listing = null) {
       );
     }
 
-    // Remove snapshot when unsaved
     if (serverSaved === false) {
       const snaps = readSnaps();
       delete snaps[listingId];
@@ -173,10 +192,8 @@ export async function toggleSaved(id, listing = null) {
 
     return { ok: true, saved: !!serverSaved };
   } catch (err) {
-    // ── Rollback on failure ────────────────────────────────
     writeIds(before);
     if (listing && !wasSaved) {
-      // Undo snapshot
       const snaps = readSnaps();
       delete snaps[listingId];
       writeSnaps(snaps);
@@ -189,7 +206,6 @@ export async function toggleSaved(id, listing = null) {
       return { ok: false, error: err, code: "SESSION_EXPIRED" };
     }
     if (status === 404) {
-      // Endpoint missing on backend — fall back to POST + DELETE
       return await toggleSavedFallback(id, listing, wasSaved, before);
     }
     if (status === 400) {
@@ -208,7 +224,6 @@ export async function toggleSaved(id, listing = null) {
   }
 }
 
-/* ── Fallback path (only used if /toggle/ returns 404) ──── */
 async function toggleSavedFallback(id, listing, wasSaved, before) {
   const listingId = String(id);
   try {
@@ -240,7 +255,6 @@ async function toggleSavedFallback(id, listing, wasSaved, before) {
   }
 }
 
-/* ── Remove by listing id (dedicated, idempotent) ────────── */
 export async function removeSavedAsync(id) {
   if (id == null) return { ok: false, error: new Error("No listing id") };
   if (!isAuthed()) return { ok: false, error: new Error("Not authenticated") };
@@ -256,14 +270,12 @@ export async function removeSavedAsync(id) {
     await api.delete(`/saved/listing/${id}/`);
     return { ok: true };
   } catch (err) {
-    // Treat 404 as success — already removed
     if (err?.status === 404) return { ok: true };
     writeIds(before);
     return { ok: false, error: err };
   }
 }
 
-/* ── Snapshots ───────────────────────────────────────────── */
 export function saveSnapshot(listing) {
   if (!listing?.id) return;
   const snaps = readSnaps();
@@ -281,21 +293,19 @@ export function removeSnapshot(id) {
   writeSnaps(snaps);
 }
 
-/* ═══════════════════════════════════════════════════════════
-   HOOKS
-   ═══════════════════════════════════════════════════════════ */
+// ============================================================
+// HOOKS
+// ============================================================
 export function useSavedIds() {
   const [ids, setIds] = useState(() => readIds());
 
   useEffect(() => {
-    // Hydrate once on mount if logged in
     if (isAuthed()) hydrateSavedFromApi();
 
     const sync = () => setIds(readIds());
     window.addEventListener("storage", sync);
     window.addEventListener(EV, sync);
 
-    // Re-hydrate when the tab regains focus (catches other devices)
     const onVisible = () => { if (!document.hidden && isAuthed()) hydrateSavedFromApi(); };
     document.addEventListener("visibilitychange", onVisible);
 

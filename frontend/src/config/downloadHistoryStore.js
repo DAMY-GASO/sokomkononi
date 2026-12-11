@@ -1,5 +1,7 @@
 // ============================================================
 // downloadHistoryStore.js
+// Local-only: historia ya downloads (PDF/CSV/DOC) ya mtumiaji.
+// Hakuna API; data inabaki kwenye localStorage.
 // ============================================================
 import { useEffect, useState } from "react";
 
@@ -53,18 +55,11 @@ export function addDownloadEntry(entry = {}) {
 }
 
 export function updateDownloadEntry(id, patch = {}) {
-  const current = read();
-  const updated = current.map((e) =>
-    e.id === id ? { ...e, ...patch, updatedAt: new Date().toISOString() } : e
-  );
-  write(updated);
-  return updated.find((e) => e.id === id) || null;
+  write(read().map((e) => (e.id === id ? { ...e, ...patch } : e)));
 }
 
 export function removeDownloadEntry(id) {
-  const next = read().filter((e) => e.id !== id);
-  write(next);
-  return next;
+  write(read().filter((e) => e.id !== id));
 }
 
 export function clearDownloadHistory() {
@@ -73,7 +68,6 @@ export function clearDownloadHistory() {
 
 export function useDownloadHistory() {
   const [list, setList] = useState(() => read());
-
   useEffect(() => {
     const sync = () => setList(read());
     window.addEventListener("storage", sync);
@@ -83,6 +77,5 @@ export function useDownloadHistory() {
       window.removeEventListener(EV, sync);
     };
   }, []);
-
   return list;
 }

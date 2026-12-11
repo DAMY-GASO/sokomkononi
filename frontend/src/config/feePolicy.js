@@ -7,8 +7,14 @@
 //   PATCH/DEL  /api/reservation-tiers/{id}/
 //   POST       /api/reservation-tiers/{id}/toggle/
 //
-// FIX #2: DEFAULT_SETTINGS.is_enabled = null (haijulikani) + loaded flag.
-//            Toggle haionyeshwi ON hadi hydrate ikamilike.
+// Marekebisho (cache-first):
+//  - SETTINGS_TTL_MS = dakika 60; TIERS_TTL_MS = dakika 60.
+//  - hydrateReservationFromApi: cache-first. Kama localStorage ina data
+//    ya dakika 60, usipige API. Refresh nyuma (stale-while-revalidate)
+//    inaendelea kwa `forceRefresh` tu.
+//  - 429: usifute cache; rudisha cache iliyopo.
+//  - toggles/CRUD zina `force: true` baada ya mabadiliko.
+//  - DEFAULT_SETTINGS.is_enabled = null (haijulikani) + loaded flag.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -16,7 +22,13 @@ import { guarded } from "./hydrateGuard.js";
 
 const SETTINGS_KEY = "sokomkononi_reservation_settings_v1";
 const TIERS_KEY = "sokomkononi_reservation_tiers_v1";
+const SETTINGS_HYDRATED_AT_KEY = "sokomkononi_reservation_settings_at";
+const TIERS_HYDRATED_AT_KEY = "sokomkononi_reservation_tiers_at";
 const EV = "sokomkononi:reservation-updated";
+
+// ── Cache TTLs ──────────────────────────────────────────
+const SETTINGS_TTL_MS = 60 * 60 * 1000; // dakika 60
+const TIERS_TTL_MS = 60 * 60 * 1000;    // dakika 60
 
 // FIX #2: is_enabled = null (haijulikani) — si true
 const DEFAULT_SETTINGS = {
@@ -37,6 +49,17 @@ const FALLBACK_TIERS = [
 ];
 
 // ── Storage helpers ──────────────────────────────────────
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
+
 function readSettings() {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
   try {
@@ -82,12 +105,11 @@ function writeTiers(list) {
 function normSettings(raw) {
   if (!raw) return null;
   return {
-    // FIX #2: is_enabled inaweza kuwa null kama backend haikurudisha
     is_enabled:
       raw.is_enabled === undefined || raw.is_enabled === null
         ? null
         : raw.is_enabled !== false,
-    loaded: true, // FIX #2: hydrate imefanikiwa
+    loaded: true,
     updated_at: raw.updated_at || null,
   };
 }
@@ -116,52 +138,92 @@ export function getReservationTiers() {
 }
 
 // ============================================================
-// HYDRATE — deduped, fallback only on failure
+// HYDRATE — cache-first + dedupe
 // ============================================================
-async function _hydrateReservationFromApi() {
-  const result = { ok: true, settings: null, tiers: null };
+let _hydrateInFlight = null;
 
-  try {
-    const s = await api.get("/reservation-settings/");
-    const norm = normSettings(Array.isArray(s) ? s[0] : s);
-    if (norm) {
-      writeSettings(norm);
-      result.settings = norm;
-    } else {
-      // Backend imerudisha payload isiyo sahihi — weka loaded: true
-      // lakini is_enabled: null (haijulikani)
-      writeSettings({
-        ...DEFAULT_SETTINGS,
-        loaded: true,
-      });
-      result.ok = false;
-    }
-  } catch (err) {
-    console.warn("[feePolicy] settings hydrate failed:", err?.message);
-    // FIX #2: usibadilishe is_enabled kuwa true — ibaki null,
-    //    lakini weka loaded: true ili UI ionyeshe "imeshindwa"
-    //    (si "inapakia" milele)
-    writeSettings({
-      ...readSettings(),
-      loaded: true,
-    });
-    result.ok = false;
+async function _hydrateReservationFromApi({ force = false } = {}) {
+  const result = { ok: true, settings: null, tiers: null, cached: false };
+
+  // Cache-first: settings (dakika 60)
+  const settingsAge = Date.now() - readTimestamp(SETTINGS_HYDRATED_AT_KEY);
+  const settingsCached = readSettings();
+  const settingsFresh =
+    settingsCached.loaded && settingsAge < SETTINGS_TTL_MS;
+
+  // Cache-first: tiers (dakika 60)
+  const tiersAge = Date.now() - readTimestamp(TIERS_HYDRATED_AT_KEY);
+  const tiersCached = readTiers();
+  const tiersFresh = tiersCached.length > 0 && tiersAge < TIERS_TTL_MS;
+
+  if (!force && settingsFresh && tiersFresh) {
+    return {
+      ok: true,
+      settings: settingsCached,
+      tiers: tiersCached,
+      cached: true,
+      age: Math.max(settingsAge, tiersAge),
+    };
   }
 
-  try {
-    const t = await api.get("/reservation-tiers/");
-    const arr = Array.isArray(t) ? t : t?.results || [];
-    const norm = arr.map(normTier).filter(Boolean);
-    writeTiers(norm);
-    result.tiers = norm;
-  } catch (err) {
-    console.warn("[feePolicy] tiers hydrate failed:", err?.message);
-    // Fallback TU baada ya API kushindikana na localStorage iko empty
-    if (readTiers().length === 0) {
-      console.info("[feePolicy] using fallback tiers (API unavailable)");
-      writeTiers(FALLBACK_TIERS);
+  // Settings
+  if (!force && settingsFresh) {
+    result.settings = settingsCached;
+    result.cached = true;
+  } else {
+    try {
+      const s = await api.get("/reservation-settings/");
+      const norm = normSettings(Array.isArray(s) ? s[0] : s);
+      if (norm) {
+        writeSettings(norm);
+        writeTimestamp(SETTINGS_HYDRATED_AT_KEY);
+        result.settings = norm;
+      } else {
+        writeSettings({ ...DEFAULT_SETTINGS, loaded: true });
+        result.ok = false;
+      }
+    } catch (err) {
+      console.warn("[feePolicy] settings hydrate failed:", err?.message);
+      // 429: usifute cache; rudisha cache iliyopo.
+      if (err?.status === 429 && settingsCached.loaded) {
+        result.settings = settingsCached;
+        result.cached = true;
+      } else {
+        writeSettings({ ...readSettings(), loaded: true });
+        result.ok = false;
+      }
     }
-    result.ok = false;
+  }
+
+  // Tiers
+  if (!force && tiersFresh) {
+    result.tiers = tiersCached;
+    result.cached = true;
+  } else {
+    try {
+      const t = await api.get("/reservation-tiers/");
+      const arr = Array.isArray(t) ? t : t?.results || [];
+      const norm = arr.map(normTier).filter(Boolean);
+      writeTiers(norm);
+      writeTimestamp(TIERS_HYDRATED_AT_KEY);
+      result.tiers = norm;
+    } catch (err) {
+      console.warn("[feePolicy] tiers hydrate failed:", err?.message);
+      // 429 au cache ipo: usifute.
+      if (err?.status === 429 && tiersCached.length > 0) {
+        result.tiers = tiersCached;
+        result.cached = true;
+      } else if (tiersCached.length === 0) {
+        // Fallback TU baada ya API kushindikana na localStorage iko empty
+        console.info("[feePolicy] using fallback tiers (API unavailable)");
+        writeTiers(FALLBACK_TIERS);
+        result.tiers = FALLBACK_TIERS;
+      } else {
+        result.tiers = tiersCached;
+        result.cached = true;
+      }
+      result.ok = false;
+    }
   }
 
   console.info("[feePolicy] hydrated:", result);
@@ -169,20 +231,16 @@ async function _hydrateReservationFromApi() {
 }
 
 // guarded() — dedupes concurrent calls, TTL 1.5s
-//    (fix #1 real: race protection kwa forceRefresh)
 export const hydrateReservationFromApi = guarded(_hydrateReservationFromApi, {
   key: "feePolicy:hydrate",
 });
 
 // ============================================================
 // SETTINGS — toggle
-// FIX #2: haifanyi chochote kama loaded === false
-// FIX #5: inahydrate baada ya toggle kufanikiwa
 // ============================================================
 export async function toggleReservationFeeAsync() {
   const cur = readSettings();
 
-  // FIX #2: usiruhusu toggle kabla hydrate
   if (!cur.loaded || cur.is_enabled === null) {
     return {
       ok: false,
@@ -191,7 +249,6 @@ export async function toggleReservationFeeAsync() {
   }
 
   const newState = !cur.is_enabled;
-  // Optimistic — lakini tunaweka `loaded: true` ili UI ionyeshe mara moja
   writeSettings({ ...cur, is_enabled: newState, loaded: true });
 
   try {
@@ -206,7 +263,7 @@ export async function toggleReservationFeeAsync() {
     };
     writeSettings(updated);
 
-    // FIX #5: hydrate baada ya toggle — backend ndiyo source of truth
+    // Force refresh baada ya toggle — backend ndiyo source of truth
     try {
       await hydrateReservationFromApi.forceRefresh();
     } catch (e) {
@@ -215,14 +272,13 @@ export async function toggleReservationFeeAsync() {
 
     return { ok: true, is_enabled: updated.is_enabled };
   } catch (err) {
-    // Rollback
     writeSettings(cur);
     return { ok: false, error: err };
   }
 }
 
 // ============================================================
-// TIERS — CRUD (hakuna mabadiliko ya #2, lakini tunaongeza kinga)
+// TIERS — CRUD
 // ============================================================
 export async function addReservationTierAsync({ hours, fee, is_active = true, order }) {
   const h = Number(hours);
@@ -324,7 +380,7 @@ export async function toggleReservationTierAsync(id) {
 }
 
 // ============================================================
-// HOOKS — no hydrate call (App.jsx handles bootstrap)
+// HOOKS
 // ============================================================
 export function useReservationSettings() {
   const [cfg, setCfg] = useState(() => readSettings());
@@ -354,7 +410,6 @@ export function useReservationTiers() {
   return list;
 }
 
-// Active tiers pekee, zilizopangwa
 export function useActiveReservationTiers() {
   const all = useReservationTiers();
   return all
@@ -363,12 +418,10 @@ export function useActiveReservationTiers() {
 }
 
 // ============================================================
-// CALC — fee kwa tier fulani (hours) au 0 kama disabled
-// FIX #2: is_enabled === null → 0 (haijulikani = usitoze)
+// CALC
 // ============================================================
 export function calcReservationFee(hours) {
   const settings = readSettings();
-  // FIX #2: null (haijulikani) au false → 0
   if (settings.is_enabled !== true) return 0;
 
   const tiers = readTiers();
@@ -376,7 +429,6 @@ export function calcReservationFee(hours) {
   const match = tiers.find((t) => Number(t.hours) === h && t.is_active);
   if (match) return Number(match.fee) || 0;
 
-  // Fallback: tumia tier ya karibu zaidi chini ya hours
   const sorted = [...tiers]
     .filter((t) => t.is_active && t.hours <= h)
     .sort((a, b) => b.hours - a.hours);

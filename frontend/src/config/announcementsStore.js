@@ -1,18 +1,32 @@
 // ============================================================
 // announcementsStore.js — API-only via /api/announcements/
 //
-// Marekebisho:
-//  - `sent` sasa = `is_published` ya server (ratiba imefika) — si flag ghafi
-//  - scheduled_for inatumwa kama ISO (UTC) — si string ya datetime-local
-//  - sendAnnouncementNowAsync / rescheduleAnnouncementAsync
-//  - useSentAnnouncements() inaficha zenye ratiba ya wakati ujao
+// Marekebisho (cache-first):
+//  - ANNOUNCEMENTS_TTL_MS = dakika 10.
+//  - hydrateAnnouncementsFromApi: cache-first; 429 → cache.
+//  - `sent` = is_published ya server
+//  - scheduled_for inatumwa kama ISO (UTC)
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { guarded } from "./hydrateGuard.js";
 
 const KEY = "sokomkononi_announcements_v1";
+const HYDRATED_AT_KEY = "sokomkononi_announcements_at";
 const EV = "sokomkononi:announcements-updated";
+
+const ANNOUNCEMENTS_TTL_MS = 10 * 60 * 1000; // dakika 10
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 export const ANNOUNCEMENT_TYPES = [
   { id: "fee_change", api: "FEE_CHANGE", label: { sw: "Mabadiliko ya Ada", en: "Fee Change" } },
@@ -39,13 +53,11 @@ function write(list) {
 const API_TO_KEY = { FEE_CHANGE: "fee_change", NEW_CATEGORY: "new_category", MAINTENANCE: "maintenance", PROMOTION: "promotion" };
 const KEY_TO_API = { fee_change: "FEE_CHANGE", new_category: "NEW_CATEGORY", maintenance: "MAINTENANCE", promotion: "PROMOTION" };
 
-// "YYYY-MM-DDTHH:mm" (datetime-local, saa za kivinjari) → ISO UTC
 export function localInputToIso(value) {
   if (!value) return null;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
-// ISO → "YYYY-MM-DDTHH:mm" kwa <input type="datetime-local">
 export function isoToLocalInput(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -64,10 +76,8 @@ function norm(raw) {
     message: raw.message,
     messageEn: raw.message_en,
     scheduledFor: raw.scheduled_for,
-    // Server inahesabu: ratiba ikifika = imetumwa (hata flag ikiwa bado false)
     sent: raw.is_published ?? raw.sent,
     status: raw.status || (raw.sent ? "SENT" : raw.scheduled_for ? "SCHEDULED" : "DRAFT"),
-    // Wakati arifa (bell) zilipotumwa kwa watumiaji; null = bado
     dispatchedAt: raw.dispatched_at || null,
     createdAt: raw.created_at,
   };
@@ -75,13 +85,38 @@ function norm(raw) {
 
 export function getAnnouncements() { return read(); }
 
-async function _hydrateAnnouncementsFromApi_impl() {
-  try {
-    const d = await api.get("/announcements/?page_size=100");
-    const list = Array.isArray(d) ? d : d?.results || [];
-    write(list.map(norm).filter(Boolean));
-    return { ok: true, count: list.length };
-  } catch (err) { return { ok: false, error: err }; }
+let _announcementsInFlight = null;
+
+async function _hydrateAnnouncementsFromApi_impl({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 10 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = read();
+    if (existing.length > 0 && Date.now() - lastAt < ANNOUNCEMENTS_TTL_MS) {
+      return { ok: true, cached: true, count: existing.length };
+    }
+  }
+
+  if (_announcementsInFlight) return _announcementsInFlight;
+
+  _announcementsInFlight = (async () => {
+    try {
+      const d = await api.get("/announcements/?page_size=100");
+      const list = Array.isArray(d) ? d : d?.results || [];
+      write(list.map(norm).filter(Boolean));
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, count: list.length };
+    } catch (err) {
+      if (err?.status === 429 && read().length > 0) {
+        return { ok: true, cached: true, count: read().length };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _announcementsInFlight = null;
+    }
+  })();
+
+  return _announcementsInFlight;
 }
 
 export async function addAnnouncementAsync(form) {
@@ -94,7 +129,6 @@ export async function addAnnouncementAsync(form) {
     if (!scheduledIso) return { ok: false, error: new Error("Ratiba si sahihi") };
   }
   try {
-    // `sent` haitumwi — server inaamua kutokana na scheduled_for
     const raw = await api.post("/announcements/", {
       type: KEY_TO_API[form.typeId] || "MAINTENANCE",
       title: form.title,
@@ -122,7 +156,6 @@ function replaceInCache(updated) {
   write(read().map((a) => (a.id === updated.id ? updated : a)));
 }
 
-/** Tuma tangazo lililopangwa sasa hivi. */
 export async function sendAnnouncementNowAsync(id) {
   try {
     const raw = await api.post(`/announcements/${id}/send-now/`);
@@ -132,7 +165,6 @@ export async function sendAnnouncementNowAsync(id) {
   } catch (err) { return { ok: false, error: err }; }
 }
 
-/** Badilisha ratiba ya tangazo ambalo halijatumwa. `localValue` = datetime-local. */
 export async function rescheduleAnnouncementAsync(id, localValue) {
   const iso = localInputToIso(localValue);
   if (!iso) return { ok: false, error: new Error("Ratiba si sahihi") };
@@ -165,4 +197,7 @@ export function useSentAnnouncements() {
   );
 }
 
-export const hydrateAnnouncementsFromApi = guarded(_hydrateAnnouncementsFromApi_impl, { key: "hydrateAnnouncementsFromApi" });
+export const hydrateAnnouncementsFromApi = guarded(
+  _hydrateAnnouncementsFromApi_impl,
+  { key: "hydrateAnnouncementsFromApi" }
+);

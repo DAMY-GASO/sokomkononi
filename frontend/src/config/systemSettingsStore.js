@@ -1,12 +1,16 @@
 // ============================================================
 // systemSettingsStore.js — API-only via /api/system-settings/
-// No seeds, no local fallback. Every mutation surfaces errors.
 //
-// SASISHO:
-//   - Sub-admins zimeondolewa (tumia RBACSection).
-//   - Webhooks: events zimeongezwa (7 total).
-//   - Webhooks: active normalization (raw.active !== false).
-//   - ContactInfo: imeongezwa (email, phone, whatsapp, address, socials) — API.
+// Marekebisho (cache-first):
+//  - Kila slice (webhooks, app-store-links, contact-info,
+//    platform-policy) ina TTL yake:
+//      webhooks: dakika 30
+//      app-store-links: dakika 60
+//      contact-info: dakika 60
+//      platform-policy: dakika 60
+//  - Hydrate inaheshimu cache; force inaruka cache.
+//  - 429: usifute cache.
+//  - Sub-admins zimeondolewa. Webhooks: events 7.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -21,7 +25,24 @@ export const WEBHOOK_EVENTS = [
   { id: "Dispute Opened", label: { sw: "Mgogoro Umefunguliwa", en: "Dispute Opened" } },
 ];
 
-function makeSlice(key, event, initial) {
+// ── Timestamps ──────────────────────────────────────────
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
+
+// ============================================================
+// SLICE BUILDER
+// ============================================================
+function makeSlice(key, event, initial, { ttlMs = 0, atKey = null } = {}) {
+  const timestampKey = atKey || `${key}_at`;
+
   function read() {
     if (typeof window === "undefined") return initial;
     try {
@@ -40,6 +61,13 @@ function makeSlice(key, event, initial) {
     window.localStorage.setItem(key, JSON.stringify(v));
     window.dispatchEvent(new Event(event));
   }
+  function isFresh() {
+    if (!ttlMs) return false;
+    return Date.now() - readTimestamp(timestampKey) < ttlMs;
+  }
+  function markFresh() {
+    if (ttlMs) writeTimestamp(timestampKey);
+  }
   function useSlice(onMount) {
     const [v, setV] = useState(() => read());
     useEffect(() => {
@@ -54,16 +82,18 @@ function makeSlice(key, event, initial) {
     }, []);
     return [v, save];
   }
-  return { read, save, useSlice };
+  return { read, save, useSlice, isFresh, markFresh };
 }
 
 // ============================================================
-// WEBHOOKS
+// WEBHOOKS — TTL dakika 30
 // ============================================================
+const WEBHOOKS_TTL_MS = 30 * 60 * 1000;
 const webhooks = makeSlice(
   "sokomkononi_webhooks_v1",
   "sokomkononi:webhooks-updated",
-  []
+  [],
+  { ttlMs: WEBHOOKS_TTL_MS }
 );
 
 function normWebhook(raw) {
@@ -81,15 +111,30 @@ export function getWebhooks() {
   return webhooks.read();
 }
 
-export async function hydrateWebhooksFromApi() {
-  try {
-    const d = await api.get("/system-settings/webhooks/?page_size=200");
-    const list = Array.isArray(d) ? d : d?.results || [];
-    webhooks.save(list.map(normWebhook).filter(Boolean));
-    return { ok: true, count: list.length };
-  } catch (err) {
-    return { ok: false, error: err };
+let _webhooksInFlight = null;
+
+export async function hydrateWebhooksFromApi({ force = false } = {}) {
+  if (!force && webhooks.isFresh()) {
+    return { ok: true, cached: true, count: webhooks.read().length };
   }
+  if (_webhooksInFlight) return _webhooksInFlight;
+  _webhooksInFlight = (async () => {
+    try {
+      const d = await api.get("/system-settings/webhooks/?page_size=200");
+      const list = Array.isArray(d) ? d : d?.results || [];
+      webhooks.save(list.map(normWebhook).filter(Boolean));
+      webhooks.markFresh();
+      return { ok: true, count: list.length };
+    } catch (err) {
+      if (err?.status === 429 && webhooks.read().length > 0) {
+        return { ok: true, cached: true, count: webhooks.read().length };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _webhooksInFlight = null;
+    }
+  })();
+  return _webhooksInFlight;
 }
 
 export async function addWebhookAsync({ event, url, active = true }) {
@@ -135,30 +180,47 @@ export async function toggleWebhookAsync(id) {
 }
 
 export function useWebhooks() {
-  return webhooks.useSlice(hydrateWebhooksFromApi);
+  return webhooks.useSlice(() => hydrateWebhooksFromApi());
 }
 
 // ============================================================
-// APP STORE LINKS
+// APP STORE LINKS — TTL dakika 60
 // ============================================================
+const APP_STORE_TTL_MS = 60 * 60 * 1000;
 const appStoreLinks = makeSlice(
   "sokomkononi_app_store_links_v1",
   "sokomkononi:app-store-links-updated",
-  { play: "", appstore: "" }
+  { play: "", appstore: "" },
+  { ttlMs: APP_STORE_TTL_MS }
 );
 
 export function getAppStoreLinks() {
   return appStoreLinks.read();
 }
 
-export async function hydrateAppStoreLinksFromApi() {
-  try {
-    const d = await api.get("/system-settings/app-store-links/");
-    appStoreLinks.save({ play: d?.play || "", appstore: d?.appstore || "" });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err };
+let _appStoreInFlight = null;
+
+export async function hydrateAppStoreLinksFromApi({ force = false } = {}) {
+  if (!force && appStoreLinks.isFresh()) {
+    return { ok: true, cached: true };
   }
+  if (_appStoreInFlight) return _appStoreInFlight;
+  _appStoreInFlight = (async () => {
+    try {
+      const d = await api.get("/system-settings/app-store-links/");
+      appStoreLinks.save({ play: d?.play || "", appstore: d?.appstore || "" });
+      appStoreLinks.markFresh();
+      return { ok: true };
+    } catch (err) {
+      if (err?.status === 429 && appStoreLinks.read().play) {
+        return { ok: true, cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _appStoreInFlight = null;
+    }
+  })();
+  return _appStoreInFlight;
 }
 
 export async function saveAppStoreLinksAsync(links) {
@@ -166,6 +228,7 @@ export async function saveAppStoreLinksAsync(links) {
   try {
     await api.post("/system-settings/app-store-links/", payload);
     appStoreLinks.save(payload);
+    appStoreLinks.markFresh();
     return { ok: true, links: payload };
   } catch (err) {
     return { ok: false, error: err };
@@ -173,11 +236,11 @@ export async function saveAppStoreLinksAsync(links) {
 }
 
 export function useAppStoreLinks() {
-  return appStoreLinks.useSlice(hydrateAppStoreLinksFromApi);
+  return appStoreLinks.useSlice(() => hydrateAppStoreLinksFromApi());
 }
 
 // ============================================================
-// CONTACT INFO (Iliyosasishwa na Socials)
+// CONTACT INFO — TTL dakika 60
 // ============================================================
 const DEFAULT_CONTACT = {
   email: "support@sokomkononi.co.tz",
@@ -192,36 +255,52 @@ const DEFAULT_CONTACT = {
   youtube: "",
 };
 
+const CONTACT_TTL_MS = 60 * 60 * 1000;
 const contactInfo = makeSlice(
   "sokomkononi_contact_info_v1",
   "sokomkononi:contact-info-updated",
-  DEFAULT_CONTACT
+  DEFAULT_CONTACT,
+  { ttlMs: CONTACT_TTL_MS }
 );
 
 export function getContactInfo() {
   return contactInfo.read();
 }
 
-export async function hydrateContactInfoFromApi() {
-  try {
-    const d = await api.get("/system-settings/contact-info/");
-    contactInfo.save({
-      email: d?.email || DEFAULT_CONTACT.email,
-      phone: d?.phone || DEFAULT_CONTACT.phone,
-      whatsapp: d?.whatsapp || DEFAULT_CONTACT.whatsapp,
-      address: d?.address || DEFAULT_CONTACT.address,
-      // Socials mpya
-      facebook: d?.facebook || "",
-      instagram: d?.instagram || "",
-      x: d?.x || "",
-      linkedin: d?.linkedin || "",
-      tiktok: d?.tiktok || "",
-      youtube: d?.youtube || "",
-    });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err };
+let _contactInFlight = null;
+
+export async function hydrateContactInfoFromApi({ force = false } = {}) {
+  if (!force && contactInfo.isFresh()) {
+    return { ok: true, cached: true };
   }
+  if (_contactInFlight) return _contactInFlight;
+  _contactInFlight = (async () => {
+    try {
+      const d = await api.get("/system-settings/contact-info/");
+      contactInfo.save({
+        email: d?.email || DEFAULT_CONTACT.email,
+        phone: d?.phone || DEFAULT_CONTACT.phone,
+        whatsapp: d?.whatsapp || DEFAULT_CONTACT.whatsapp,
+        address: d?.address || DEFAULT_CONTACT.address,
+        facebook: d?.facebook || "",
+        instagram: d?.instagram || "",
+        x: d?.x || "",
+        linkedin: d?.linkedin || "",
+        tiktok: d?.tiktok || "",
+        youtube: d?.youtube || "",
+      });
+      contactInfo.markFresh();
+      return { ok: true };
+    } catch (err) {
+      if (err?.status === 429 && contactInfo.read().email) {
+        return { ok: true, cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _contactInFlight = null;
+    }
+  })();
+  return _contactInFlight;
 }
 
 export async function saveContactInfoAsync(info) {
@@ -230,7 +309,6 @@ export async function saveContactInfoAsync(info) {
     phone: info.phone || "",
     whatsapp: info.whatsapp || "",
     address: info.address || "",
-    // Socials mpya
     facebook: info.facebook || "",
     instagram: info.instagram || "",
     x: info.x || "",
@@ -241,6 +319,7 @@ export async function saveContactInfoAsync(info) {
   try {
     await api.post("/system-settings/contact-info/", payload);
     contactInfo.save(payload);
+    contactInfo.markFresh();
     return { ok: true, info: payload };
   } catch (err) {
     return { ok: false, error: err };
@@ -248,32 +327,49 @@ export async function saveContactInfoAsync(info) {
 }
 
 export function useContactInfo() {
-  return contactInfo.useSlice(hydrateContactInfoFromApi);
+  return contactInfo.useSlice(() => hydrateContactInfoFromApi());
 }
 
 // ============================================================
-// PLATFORM POLICY
+// PLATFORM POLICY — TTL dakika 60
 // ============================================================
+const POLICY_TTL_MS = 60 * 60 * 1000;
 const platformPolicy = makeSlice(
   "sokomkononi_platform_policy_v1",
   "sokomkononi:platform-policy-updated",
-  { listingLifetimeDays: 60 }
+  { listingLifetimeDays: 60 },
+  { ttlMs: POLICY_TTL_MS }
 );
 
 export function getPlatformPolicy() {
   return platformPolicy.read();
 }
 
-export async function hydratePlatformPolicyFromApi() {
-  try {
-    const d = await api.get("/system-settings/platform-policy/");
-    platformPolicy.save({
-      listingLifetimeDays: d?.listing_lifetime_days ?? 60,
-    });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err };
+let _policyInFlight = null;
+
+export async function hydratePlatformPolicyFromApi({ force = false } = {}) {
+  if (!force && platformPolicy.isFresh()) {
+    return { ok: true, cached: true };
   }
+  if (_policyInFlight) return _policyInFlight;
+  _policyInFlight = (async () => {
+    try {
+      const d = await api.get("/system-settings/platform-policy/");
+      platformPolicy.save({
+        listingLifetimeDays: d?.listing_lifetime_days ?? 60,
+      });
+      platformPolicy.markFresh();
+      return { ok: true };
+    } catch (err) {
+      if (err?.status === 429) {
+        return { ok: true, cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _policyInFlight = null;
+    }
+  })();
+  return _policyInFlight;
 }
 
 export async function updatePlatformPolicyAsync({ listingLifetimeDays }) {
@@ -289,6 +385,7 @@ export async function updatePlatformPolicyAsync({ listingLifetimeDays }) {
       listing_lifetime_days: days,
     });
     platformPolicy.save({ listingLifetimeDays: days });
+    platformPolicy.markFresh();
     return { ok: true, policy: { listingLifetimeDays: days } };
   } catch (err) {
     return { ok: false, error: err };
@@ -296,18 +393,18 @@ export async function updatePlatformPolicyAsync({ listingLifetimeDays }) {
 }
 
 export function usePlatformPolicy() {
-  return platformPolicy.useSlice(hydratePlatformPolicyFromApi);
+  return platformPolicy.useSlice(() => hydratePlatformPolicyFromApi());
 }
 
 // ============================================================
 // BULK HYDRATE
 // ============================================================
-export async function hydrateAllSystemSettings() {
+export async function hydrateAllSystemSettings({ force = false } = {}) {
   const [w, a, c, p] = await Promise.all([
-    hydrateWebhooksFromApi(),
-    hydrateAppStoreLinksFromApi(),
-    hydrateContactInfoFromApi(),
-    hydratePlatformPolicyFromApi(),
+    hydrateWebhooksFromApi({ force }),
+    hydrateAppStoreLinksFromApi({ force }),
+    hydrateContactInfoFromApi({ force }),
+    hydratePlatformPolicyFromApi({ force }),
   ]);
   return { webhooks: w, appStore: a, contactInfo: c, policy: p };
 }

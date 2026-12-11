@@ -1,12 +1,30 @@
 // ============================================================
 // waitingListStore.js — API-only via /api/waiting-list/
+//
+// Marekebisho (cache-first):
+//  - WAITING_TTL_MS = dakika 2.
+//  - hydrateWaitingListFromApi: cache-first; 429 → cache.
 // ============================================================
 import { useCallback, useEffect, useState } from "react";
 import { waitingListApi } from "../api/waitingList.js";
 import { getAccessToken } from "../api/client.js";
 
 const KEY = "sokomkononi_waiting_list_v1";
+const HYDRATED_AT_KEY = "sokomkononi_waiting_list_at";
 const EV = "sokomkononi:waiting-list-updated";
+
+const WAITING_TTL_MS = 2 * 60 * 1000; // dakika 2
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 function read() {
   if (typeof window === "undefined") return [];
@@ -54,16 +72,38 @@ export function getWaitingListForListing(id) {
   return read().filter((e) => e.listingId === id);
 }
 
-export async function hydrateWaitingListFromApi() {
-  try {
-    const data = await waitingListApi.mine();
-    const list = Array.isArray(data) ? data : data?.results || [];
-    const normalized = list.map(norm).filter(Boolean);
-    write(normalized);
-    return { ok: true, count: normalized.length };
-  } catch (err) {
-    return { ok: false, error: err };
+let _hydrateInFlight = null;
+
+export async function hydrateWaitingListFromApi({ force = false } = {}) {
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = read();
+    if (existing.length > 0 && Date.now() - lastAt < WAITING_TTL_MS) {
+      return { ok: true, count: existing.length, cached: true };
+    }
   }
+
+  if (_hydrateInFlight) return _hydrateInFlight;
+
+  _hydrateInFlight = (async () => {
+    try {
+      const data = await waitingListApi.mine();
+      const list = Array.isArray(data) ? data : data?.results || [];
+      const normalized = list.map(norm).filter(Boolean);
+      write(normalized);
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, count: normalized.length };
+    } catch (err) {
+      if (err?.status === 429 && read().length > 0) {
+        return { ok: true, count: read().length, cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _hydrateInFlight = null;
+    }
+  })();
+
+  return _hydrateInFlight;
 }
 
 export async function joinWaitingListAsync(listingId) {
@@ -89,7 +129,6 @@ export async function leaveWaitingListAsync(id) {
   }
 }
 
-// Backwards-compat shim: now forwards to the async version.
 export function joinWaitingList(listingId) {
   return joinWaitingListAsync(listingId);
 }
@@ -122,17 +161,10 @@ export function useWaitingListCount() {
   return useWaitingList().length;
 }
 
-
-// ============================================================
-// useWaitingListState — exposes { list, loading, error } so pages
-// can render skeletons / error retry instead of silent empties.
-// Kept separate from useWaitingList() for backward compatibility.
-// ============================================================
 export function useWaitingListState() {
   const [state, setState] = useState({ list: read(), loading: true, error: null });
-  // refresh(): inaburudisha na kusasisha error state (retry button + polling).
   const refresh = useCallback(async () => {
-    const res = await hydrateWaitingListFromApi();
+    const res = await hydrateWaitingListFromApi({ force: true });
     setState({
       list: read(),
       loading: false,

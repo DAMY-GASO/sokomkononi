@@ -1,9 +1,30 @@
-// reportsStore.js
+// ============================================================
+// reportsStore.js — API-only via /api/finance/reports/
+//
+// Marekebisho (cache-first):
+//  - REPORTS_TTL_MS = dakika 5.
+//  - hydrateReportsFromApi: cache-first; 429 → cache.
+//  - Dedupe ya in-flight.
+// ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client.js";
 
 const KEY = "sokomkononi_reports_cache_v2";
+const HYDRATED_AT_KEY = "sokomkononi_reports_at";
 const EV = "sokomkononi:reports-updated";
+
+const REPORTS_TTL_MS = 5 * 60 * 1000; // dakika 5
+
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
 
 const EMPTY = {
   totalUsers: 0,
@@ -59,7 +80,6 @@ function write(d) {
   window.dispatchEvent(new Event(EV));
 }
 
-// ── Tolerant helpers ────────────────────────────────────────
 function pickNum(obj, ...keys) {
   for (const k of keys) {
     if (obj && obj[k] != null) return Number(obj[k]) || 0;
@@ -73,7 +93,6 @@ function pickArr(obj, ...keys) {
   return [];
 }
 
-// ── API → Frontend deal status mapping ──────────────────────
 const API_TO_FRONTEND_DEAL_STATUS = {
   OPEN: "negotiating",
   PENDING: "negotiating",
@@ -101,7 +120,6 @@ const API_TO_FRONTEND_DEAL_STATUS = {
   DISPUTED: "disputed",
 };
 
-// ── Normalize breakdown keys (uppercase API → lowercase FE) ─
 function normalizeBreakdown(rawObj, mapper = null) {
   const out = {};
   if (!rawObj || typeof rawObj !== "object") return out;
@@ -113,12 +131,10 @@ function normalizeBreakdown(rawObj, mapper = null) {
   return out;
 }
 
-// ── Normalize camelCase kutoka backend ──────────────────────
 function buildFromApi(raw) {
   const src = raw || {};
   const overview = src.overview || src.summary || src;
 
-  // ✅ DEALS BREAKDOWN: backend inarudisha "dealsBreakdown" (UPPERCASE keys)
   const rawDealsBreakdown =
     src.dealsBreakdown ||
     src.deals_breakdown ||
@@ -130,12 +146,10 @@ function buildFromApi(raw) {
     API_TO_FRONTEND_DEAL_STATUS,
   );
 
-  // ✅ LISTINGS BREAKDOWN: backend inarudisha "listingsBreakdown"
   const rawListingsBreakdown =
     src.listingsBreakdown || src.listings_breakdown || {};
   const listingsBreakdown = normalizeBreakdown(rawListingsBreakdown);
 
-  // ✅ USERS BREAKDOWN: backend inarudisha "usersBreakdown"
   const rawUsersBreakdown = src.usersBreakdown || src.users_breakdown || {};
   const usersBreakdown = {
     sellers: Number(rawUsersBreakdown.sellers) || 0,
@@ -145,14 +159,12 @@ function buildFromApi(raw) {
     admins: Number(rawUsersBreakdown.admins) || 0,
   };
 
-  // ✅ REVENUE BY STREAM
   const rawRevenueByStream = src.revenueByStream || src.revenue_by_stream || {};
   const revenueByStream = {};
   Object.entries(rawRevenueByStream).forEach(([key, val]) => {
     revenueByStream[key] = Number(val) || 0;
   });
 
-  // ✅ DEALS BY STATUS — subset ya dealsBreakdown (backward compat)
   const dealsByStatus = {
     negotiating: dealsBreakdown.negotiating || 0,
     offer_sent: dealsBreakdown.offer_sent || 0,
@@ -239,36 +251,73 @@ function buildFromApi(raw) {
   };
 }
 
-export async function hydrateReportsFromApi() {
-  try {
-    const raw = await api.get("/finance/reports/");
-    console.info(
-      "[reportsStore] /finance/reports/ keys:",
-      Object.keys(raw || {}),
-      raw,
-    );
-    const data = buildFromApi(raw);
-    write(data);
-    return { ok: true, data };
-  } catch (err) {
-    console.warn(
-      "[reportsStore] /finance/reports/ failed:",
-      err?.status,
-      err?.message,
-    );
-    return { ok: false, error: err };
+// ============================================================
+// HYDRATE — cache-first + dedupe
+// ============================================================
+let _reportsInFlight = null;
+
+export async function hydrateReportsFromApi({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 5 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(HYDRATED_AT_KEY);
+    const existing = read();
+    if (existing && Date.now() - lastAt < REPORTS_TTL_MS) {
+      return { ok: true, data: existing, cached: true };
+    }
   }
+
+  if (_reportsInFlight) return _reportsInFlight;
+
+  _reportsInFlight = (async () => {
+    try {
+      const raw = await api.get("/finance/reports/");
+      console.info(
+        "[reportsStore] /finance/reports/ keys:",
+        Object.keys(raw || {}),
+        raw,
+      );
+      const data = buildFromApi(raw);
+      write(data);
+      writeTimestamp(HYDRATED_AT_KEY);
+      return { ok: true, data };
+    } catch (err) {
+      console.warn(
+        "[reportsStore] /finance/reports/ failed:",
+        err?.status,
+        err?.message,
+      );
+      if (err?.status === 429 && read()) {
+        return { ok: true, data: read(), cached: true };
+      }
+      return { ok: false, error: err };
+    } finally {
+      _reportsInFlight = null;
+    }
+  })();
+
+  return _reportsInFlight;
 }
 
+// ============================================================
+// READS / MUTATIONS
+// ============================================================
 export function getReportsCache() {
   return read();
 }
 export function clearReportsCache() {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(KEY);
+  window.localStorage.removeItem(HYDRATED_AT_KEY);
   window.dispatchEvent(new Event(EV));
 }
 
+export async function refreshReports() {
+  return hydrateReportsFromApi({ force: true });
+}
+
+// ============================================================
+// HOOKS
+// ============================================================
 export function useReports() {
   const [data, setData] = useState(() => read() || EMPTY);
   useEffect(() => {
@@ -285,8 +334,4 @@ export function useReports() {
     };
   }, []);
   return data;
-}
-
-export async function refreshReports() {
-  return hydrateReportsFromApi();
 }
