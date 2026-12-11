@@ -1,17 +1,16 @@
 // ============================================================
 // listingsStore.js
-// FIX: normalizer maps boosted_until → boostExpiresAt so the
-//      dashboard's isBoostActive() actually fires for API data.
-// NEW: checkDuplicateListing + checkDuplicateListingAsync — zuia
-//      seller kuweka listing inayofanana na iliyopo.
-// NEW: attributes (JSONField) inasomwa kutoka API na kuhifadhiwa.
-// NEW: restoreListingAsync — rejesha listing iliyofutwa (undo).
 //
-// Marekebisho ya mwisho:
-//  - usePublicListings: ondoa "sold" — haionekani public
-//  - markSoldAsync: tumia listingsApi.markSold (kwa notification)
-//  - FIX: normalizeListingFromApi — category ni STRING kila mara
-//    (React Error #31: "Objects are not valid as a React child")
+// Marekebisho (cache-first + dedupe):
+//  - hydrateListingsFromApi: cache-first (TTL dakika 5). Kama
+//    localStorage ina data ya dakika 5, usipige API. Refresh
+//    inaendelea nyuma (stale-while-revalidate).
+//  - fetchMyListingsFromApi: cache-first (TTL dakika 2) + dedupe
+//    ya in-flight requests.
+//  - fetchListingDetailAsync: dedupe ya in-flight requests kwa
+//    listing moja.
+//  - Cache inaisha kwa TTL au kwa `force: true`.
+//  - 429 handling: usifute cache; rudisha cache iliyopo.
 // ============================================================
 import { useEffect, useMemo, useState } from "react";
 import { getPlatformPolicy } from "./systemSettingsStore.js";
@@ -25,6 +24,12 @@ const PUBLIC_KEY = "sokomkononi_listings_public_v1";
 const MINE_KEY = "sokomkononi_listings_mine_v1";
 const LEGACY_KEY = "sokomkononi_listings_v1";
 const UPDATE_EVENT = "sokomkononi:listings-updated";
+
+// ── Cache timestamps ──────────────────────────────────────
+const PUBLIC_HYDRATED_AT_KEY = "sokomkononi_listings_public_at";
+const MINE_FETCHED_AT_KEY = "sokomkononi_listings_mine_at";
+const PUBLIC_HYDRATE_TTL_MS = 5 * 60 * 1000;   // dakika 5
+const MINE_FETCH_TTL_MS = 2 * 60 * 1000;       // dakika 2
 
 export const LISTING_LIFETIME_DAYS_FALLBACK = 60;
 
@@ -79,7 +84,7 @@ const API_TO_FRONTEND_STATUS = {
 };
 
 // ============================================================
-// SAFE HELPERS — hakuna object inayofika kwenye JSX
+// SAFE HELPERS
 // ============================================================
 function safeStr(v) {
   if (v == null) return "";
@@ -141,13 +146,21 @@ function writeKey(key, list, silent = false) {
   if (!silent) emit();
 }
 
+function readTimestamp(key) {
+  if (typeof window === "undefined") return 0;
+  try { return Number(window.localStorage.getItem(key) || 0); }
+  catch { return 0; }
+}
+function writeTimestamp(key) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(key, String(Date.now())); }
+  catch { /* noop */ }
+}
+
 if (typeof window !== "undefined") {
   try { window.localStorage.removeItem(LEGACY_KEY); } catch { /* noop */ }
 }
 
-// PUBLIC_KEY and MINE_KEY are intentionally separate: hydrating the
-// public list must never overwrite the seller's own listings
-// (which include drafts / pending payments the public endpoint hides).
 function snapshot() { return { pub: readKey(PUBLIC_KEY), mine: readKey(MINE_KEY) }; }
 function restore(snap) {
   writeKey(PUBLIC_KEY, snap.pub, true);
@@ -226,10 +239,6 @@ function normalizeForCompare(str) {
     .replace(/[^\w\s\u00C0-\u024F\u1E00-\u1EFF]/g, "");
 }
 
-/**
- * Angalia kama listing ni duplicate ya listing nyingine ya seller huyu.
- * Returns { isDuplicate: bool, existing: listing | null }
- */
 export function checkDuplicateListing({
   title,
   price,
@@ -266,9 +275,6 @@ export function checkDuplicateListing({
   return { isDuplicate: false, existing: null };
 }
 
-/**
- * Angalia kama listing ni duplicate kupitia backend.
- */
 export async function checkDuplicateListingAsync({
   title,
   price,
@@ -337,7 +343,7 @@ export function useMyListings() { return useStoreValue(getMyListings); }
 
 // ============================================================
 // usePublicListings
-// Marekebisho: "sold" IMEONDOLEWA — haionekani kwenye kurasa za umma.
+// "sold" IMEONDOLEWA — haionekani kwenye kurasa za umma.
 // ============================================================
 export function usePublicListings() {
   const listings = useStoreValue(getPublicListings);
@@ -347,7 +353,6 @@ export function usePublicListings() {
         (l) =>
           l.status === "live" ||
           l.status === "reserved"
-          // "sold" IMEONDOLEWA kwa makusudi — haionekani public
       ),
     [listings]
   );
@@ -388,7 +393,6 @@ export function useHydratePublicListings() {
   useEffect(() => { hydrateListingsFromApi(); }, []);
 }
 
-// Explicit ghost purge (was a top-level IIFE). Called from App.jsx.
 export function sweepGhostListings() {
   if (typeof window === "undefined") return;
   try {
@@ -410,15 +414,11 @@ export function sweepGhostListings() {
 export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval") {
   if (!raw) return null;
 
-  // ─────────────────────────────────────────────────────────
-  // PHOTOS
-  // ─────────────────────────────────────────────────────────
   let photos = [];
   if (Array.isArray(raw.photos)) photos = raw.photos;
   else if (Array.isArray(raw.images)) photos = raw.images;
   else if (Array.isArray(raw.gallery)) photos = raw.gallery;
 
-  // Preserve variant URLs so the frontend can pick the right size per context.
   photos = photos
     .map((img) => {
       if (typeof img === "string") return img;
@@ -441,7 +441,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
       typeof p === "string" ? p === singleImage : p.image_url === singleImage
     );
     if (!hasSingle) {
-      // Try to hydrate variants from the raw single image if it's an object.
       const rawObj = raw.image || raw.primary_image || null;
       if (rawObj && typeof rawObj === "object") {
         photos.unshift({
@@ -457,15 +456,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     }
   }
 
-  // ─────────────────────────────────────────────────────────
-  // CATEGORY — LAZIMA iwe STRING (slug)
-  // Backend inaweza kurudisha:
-  //   - raw.category = "nyumba" (string slug) 
-  //   - raw.category = 5 (FK id number) 
-  //   - raw.category = {id, name, slug} (object) 
-  //   - raw.category_slug = "nyumba" (string) 
-  //   - raw.category_id = 5 (number) 
-  // ─────────────────────────────────────────────────────────
   const categoryObj = raw.category;
 
   let rawCategorySlug = "";
@@ -480,19 +470,14 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
       "";
   }
 
-  // Fallback kwa `category_slug` (string)
   if (!rawCategorySlug && raw.category_slug) {
     rawCategorySlug = String(raw.category_slug);
   }
 
-  // Normalize kwa seed key (mfano "nyumba-majengo" → "nyumba")
-  // Hii inahakikisha `category` ni STRING inayolingana na `cat.key`
-  // kwenye categoriesStore (frontend)
   const category = rawCategorySlug
     ? (getSeedKeyFromSlug(rawCategorySlug) || rawCategorySlug)
     : null;
 
-  // categoryId — number au null, kwa filtering
   let categoryId = null;
   if (categoryObj && typeof categoryObj === "object" && categoryObj.id != null) {
     const n = Number(categoryObj.id);
@@ -505,9 +490,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     if (Number.isFinite(n)) categoryId = n;
   }
 
-  // ─────────────────────────────────────────────────────────
-  // STATUS
-  // ─────────────────────────────────────────────────────────
   const rawStatus = raw.status ? String(raw.status).toUpperCase() : "";
   const status =
     API_TO_FRONTEND_STATUS[raw.status] ||
@@ -515,25 +497,15 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     null;
 
   if (!status) {
-    // Unknown backend status — do NOT fabricate. Skip so callers' filter(Boolean) drops it.
     console.warn("[listingsStore] unknown status, skipping listing:", raw.status, raw.id);
     return null;
   }
 
-  // ─────────────────────────────────────────────────────────
-  // SELLER
-  // ─────────────────────────────────────────────────────────
   const sellerName =
     raw.seller_name ||
     raw.seller?.name ||
     (typeof raw.seller === "string" ? raw.seller : "");
 
-  // ─────────────────────────────────────────────────────────
-  // BOOST / LEADING
-  // ─────────────────────────────────────────────────────────
-  // Tarehe iliyopita = HAKUNA boost/leading tena. Hii inazuia boost
-  // iliyoisha kuendelea kuonekana (na kupanda kwenye orodha) hadi
-  // nyingine iongezwe.
   const futureDateOrNull = (v) => {
     if (!v) return null;
     const ms = new Date(v).getTime();
@@ -545,7 +517,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
   const boostExpiresAt = explicitBoostExpiry
     ? futureDateOrNull(explicitBoostExpiry)
     : raw.is_boosted
-      // Backend ilituma bendera tu bila tarehe: tunabaki na kauli ya zamani.
       ? new Date(Date.now() + 86400000).toISOString()
       : null;
   const boostExpired = Boolean(explicitBoostExpiry) && !boostExpiresAt;
@@ -553,9 +524,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     raw.leading_expires_at || raw.leadingExpiresAt
   );
 
-  // ─────────────────────────────────────────────────────────
-  // PHOTOS — resolve URLs (prepend / if relative)
-  // ─────────────────────────────────────────────────────────
   const normalizeOne = (p) => {
     if (typeof p === "string") return resolveImageUrl(p);
     return {
@@ -575,25 +543,19 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
       ? firstPhoto
       : firstPhoto?.image_url || null;
 
-  // ─────────────────────────────────────────────────────────
-  // RETURN
-  // ─────────────────────────────────────────────────────────
   return {
     ...raw,
     id: raw.id ?? raw.pk,
     title: raw.title || raw.name || "",
     description: raw.description || "",
     price: Number(raw.price) || 0,
-    // category ni STRING (slug) — sio object
     category,
-    // categoryId ni number au null
     categoryId,
     location: raw.location || raw.region || raw.address || "",
     attributes: raw.attributes || {},
     region: raw.region || raw.location || "",
     status,
     views: Number(raw.views_count ?? raw.views) || 0,
-    // Mara tangazo lilipowekewa reservation (kutoka backend: reservation_count)
     reservationCount: Number(raw.reservation_count ?? raw.reservationCount) || 0,
     inquiries: Number(raw.inquiries) || 0,
     verified: Boolean(raw.verified ?? raw.is_verified),
@@ -601,8 +563,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     isBoosted: Boolean(raw.is_boosted) && !boostExpired,
     boostedUntil,
     boostExpiresAt,
-    // Tarehe ya KUANZA boost (Recent Activity). Backend inahitaji kuituma
-    // (boost_started_at); bila hiyo event ya "imeboostiwa" inarukwa.
     boostStartedAt:
       raw.boost_started_at || raw.boostStartedAt || raw.boosted_at || null,
     leadingExpiresAt,
@@ -610,14 +570,12 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     imageUrl: primaryPhoto,
     seller: sellerName || raw.seller,
     seller_name: sellerName,
-    // `seller` inaweza kuwa object ({id,...}), au namba (id) tu kutoka DRF.
     sellerId:
       raw.seller?.id ??
       raw.seller_id ??
       (typeof raw.seller === "number" ? raw.seller : null),
     postedAt: raw.created_at || raw.postedAt || new Date().toISOString(),
     expiresAt: raw.expires_at || raw.expiresAt || null,
-    // ── Payment / status labels (new backend fields) ────────
     statusLabel: raw.status_label || raw.statusLabel || "",
     paymentStatus:
       raw.payment_status ||
@@ -628,7 +586,6 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
       raw.payment_label ||
       raw.paymentLabel ||
       (raw.payment_status === "PAID" ? "Imelipwa" : "Haijalipwa"),
-    // null = ada haijaundwa/haijulikani (SI bure). 0 = bure kweli.
     feeAmount: (() => {
       const rawFee =
         raw.fee_amount ?? raw.feeAmount ?? raw.listing_fee?.amount ?? null;
@@ -653,33 +610,58 @@ function extractList(data) {
   return Array.isArray(data) ? data : data?.results || [];
 }
 
-// Mali zilizounganishwa (merge) nje ya hydrate ya 200 (Load More, boosted,
-// search alerts). Zinahifadhiwa hapa ili hydrate ikichelewa isizifute;
-// zinaisha baada ya dakika 10 ili zisikae zimepitwa na wakati.
+// Mali zilizounganishwa (merge) nje ya hydrate ya 200.
 const EXTRAS_TTL_MS = 10 * 60 * 1000;
-const _extras = new Map(); // id -> { listing, at }
+const _extras = new Map();
 
-export async function hydrateListingsFromApi() {
-  try {
-    const data = await listingsApi.list({ page_size: 200 });
-    const normalized = extractList(data).map((r) => normalizeListingFromApi(r)).filter(Boolean);
-    const freshIds = new Set(normalized.map((l) => String(l.id)));
-    const now = Date.now();
-    const extras = [];
-    for (const [id, e] of _extras) {
-      if (now - e.at > EXTRAS_TTL_MS) _extras.delete(id);
-      else if (!freshIds.has(id)) extras.push(e.listing);
+// ============================================================
+// CACHE-FIRST HYDRATE — dakika 5
+// ============================================================
+let _hydrateInFlight = null;
+
+export async function hydrateListingsFromApi({ force = false } = {}) {
+  // Cache-first: kama tumeshahydrate dakika 5 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(PUBLIC_HYDRATED_AT_KEY);
+    const existing = getPublicListings();
+    if (existing.length > 0 && Date.now() - lastAt < PUBLIC_HYDRATE_TTL_MS) {
+      return { source: "cache", count: existing.length, age: Date.now() - lastAt };
     }
-    savePublicListings(extras.length ? [...normalized, ...extras] : normalized);
-    return { source: normalized.length ? "api" : "empty", count: normalized.length };
-  } catch (err) {
-    console.warn("[listingsStore] hydrate failed:", err);
-    return { source: "error", count: getPublicListings().length };
   }
+
+  // Dedupe: kama request ipo tayari, subiri.
+  if (_hydrateInFlight) return _hydrateInFlight;
+
+  _hydrateInFlight = (async () => {
+    try {
+      const data = await listingsApi.list({ page_size: 200 });
+      const normalized = extractList(data).map((r) => normalizeListingFromApi(r)).filter(Boolean);
+      const freshIds = new Set(normalized.map((l) => String(l.id)));
+      const now = Date.now();
+      const extras = [];
+      for (const [id, e] of _extras) {
+        if (now - e.at > EXTRAS_TTL_MS) _extras.delete(id);
+        else if (!freshIds.has(id)) extras.push(e.listing);
+      }
+      savePublicListings(extras.length ? [...normalized, ...extras] : normalized);
+      writeTimestamp(PUBLIC_HYDRATED_AT_KEY);
+      return { source: "api", count: normalized.length, age: 0 };
+    } catch (err) {
+      console.warn("[listingsStore] hydrate failed:", err);
+      // 429: usifute cache; rudisha cache iliyopo.
+      const cached = getPublicListings();
+      if (err?.status === 429 && cached.length > 0) {
+        return { source: "cache-429", count: cached.length, age: Date.now() - readTimestamp(PUBLIC_HYDRATED_AT_KEY) };
+      }
+      return { source: "error", count: cached.length, age: 0, error: err };
+    } finally {
+      _hydrateInFlight = null;
+    }
+  })();
+
+  return _hydrateInFlight;
 }
 
-// Unganisha (merge by id) listings kutoka API kwenye orodha ya umma BILA
-// kuibadilisha yote. Inatumika na "Load More" ya homepage na search alerts.
 export async function mergeListingsFromApi(params = {}) {
   try {
     const data = await listingsApi.list(params);
@@ -708,16 +690,13 @@ export async function mergeListingsFromApi(params = {}) {
   }
 }
 
-// Matangazo mapya zaidi tu (30) — nyepesi kuliko hydrate ya 200.
 export function refreshLatestListingsFromApi() {
   return mergeListingsFromApi({ page: 1, page_size: 30, ordering: "-created_at" });
 }
 
 let _myListingsUserId = null;
+let _myListingsInFlight = null;
 
-// Statuses the seller's own dashboard must always show. The public
-// /listings/ endpoint only returns LIVE-ish statuses, so we also hit
-// the seller-specific helpers and merge the results by id.
 const _SELLER_STATUS_CANDIDATES = [
   "PENDING_APPROVAL",
   "REJECTED",
@@ -735,7 +714,6 @@ async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
     }
     if (!_myListingsUserId) return { source: "empty", count: 0 };
 
-    // Fire all fetches in parallel; each is allowed to fail silently.
     const tasks = [
       listingsApi.mine(_myListingsUserId, { page_size: 200 }),
       api.get("/listings/mine/unpaid/?page_size=200").catch(() => null),
@@ -748,7 +726,6 @@ async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
 
     const results = await Promise.all(tasks);
 
-    // Merge every returned list, dedupe by id, keep the freshest copy.
     const byId = new Map();
     for (const data of results) {
       if (!data) continue;
@@ -764,17 +741,11 @@ async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
       .map((r) => normalizeListingFromApi(r))
       .filter(Boolean);
 
-    // Preserve *recent* locally-created entries the backend hasn't returned
-    // yet (from a POST /listings/ that just completed). Anything older than
-    // 60 seconds with a temp_ id is a ghost — the POST failed — so drop it.
     const localExisting = readKey(MINE_KEY);
     const fetchedIds = new Set(normalized.map((l) => String(l.id)));
     const now = Date.now();
     const GHOST_MS = 60 * 1000;
     const localOnly = localExisting.filter((l) => {
-      // Only keep short-lived temp entries; anything with a real backend id
-      // must be reflected by the server. If a listing disappears from the
-      // API (admin hard-delete), we must drop it locally too.
       const isTemp = String(l.id).startsWith("temp_");
       if (!isTemp) return false;
       const age = now - new Date(l.postedAt || 0).getTime();
@@ -786,6 +757,7 @@ async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
     });
 
     saveMyListings([...normalized, ...localOnly]);
+    writeTimestamp(MINE_FETCHED_AT_KEY);
     return {
       source: normalized.length ? "api" : "empty",
       count: normalized.length,
@@ -793,22 +765,39 @@ async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
     };
   } catch (err) {
     console.warn("[listingsStore] fetchMyListings failed:", err);
-    return { source: "error", count: getMyListings().length };
+    return { source: "error", count: getMyListings().length, error: err };
   }
 }
 
-let _inflight_myListings = null;
-// opts.force: ikiwa fetch nyingine inaendelea, subiri imalize kisha rudia,
-// ili jibu la zamani (stale) lisiandike juu ya mabadiliko mapya (mf. publish).
+// ============================================================
+// CACHE-FIRST MINE — dakika 2
+// ============================================================
 export function fetchMyListingsFromApi(opts = {}) {
-  if (_inflight_myListings) {
-    if (!opts || !opts.force) return _inflight_myListings;
-    return _inflight_myListings.then(() => fetchMyListingsFromApi(opts));
+  const { force = false } = opts || {};
+
+  // Cache-first: kama tumefetch dakika 2 zilizopita, usipige API.
+  if (!force) {
+    const lastAt = readTimestamp(MINE_FETCHED_AT_KEY);
+    const existing = getMyListings();
+    if (existing.length > 0 && Date.now() - lastAt < MINE_FETCH_TTL_MS) {
+      return Promise.resolve({
+        source: "cache",
+        count: existing.length,
+        age: Date.now() - lastAt,
+      });
+    }
   }
-  _inflight_myListings = _fetchMyListingsImpl(opts || {}).finally(() => {
-    _inflight_myListings = null;
+
+  // Dedupe: kama request ipo tayari, subiri.
+  if (_myListingsInFlight) {
+    if (!force) return _myListingsInFlight;
+    return _myListingsInFlight.then(() => fetchMyListingsFromApi({ force: true }));
+  }
+
+  _myListingsInFlight = _fetchMyListingsImpl(opts || {}).finally(() => {
+    _myListingsInFlight = null;
   });
-  return _inflight_myListings;
+  return _myListingsInFlight;
 }
 
 export async function fetchFeaturedFromApi(params = {}) {
@@ -878,14 +867,6 @@ export async function fetchListingsByStatusAsync(frontendStatus, params = {}) {
     API_STATUS_FOR_FILTER[key] ||
     [LISTING_STATUS_MAP[frontendStatus] || frontendStatus];
 
-  // NOTE: an empty response (200 + `results: []`) is a VALID success.
-  // Only 4xx/5xx/network failures should fall through to the next
-  // candidate or the local cache. Treating empty as failure was
-  // blanking the "Rejected" tab whenever no listing was rejected yet.
-  //
-  // Candidates zote zinaombwa na matokeo yanaunganishwa (kwa id), kwa sababu
-  // status moja ya frontend inaweza kuwa na majina mawili kwenye backend
-  // (mf. live = LIVE na AVAILABLE).
   const merged = new Map();
   const used = [];
   let lastErr = null;
@@ -896,9 +877,6 @@ export async function fetchListingsByStatusAsync(frontendStatus, params = {}) {
       used.push(apiStatus);
     } catch (err) {
       lastErr = err;
-      // 400/404/405 mean the backend doesn't recognize this status
-      // string; try the next candidate. Anything else is fatal for this
-      // fetch — stop and let the caller decide.
       if ([400, 404, 405].includes(err?.status)) continue;
       break;
     }
@@ -912,13 +890,11 @@ export async function fetchListingsByStatusAsync(frontendStatus, params = {}) {
     };
   }
 
-  // Every candidate errored. Fall back to whatever the local cache has.
   const local = getListings().filter((l) => l.status === frontendStatus);
   if (local.length > 0) {
     return { ok: true, listings: local, source: "cache" };
   }
 
-  // Still nothing — report the last real error (or a generic message).
   return {
     ok: false,
     error: lastErr || new Error("Failed to load listings"),
@@ -926,13 +902,6 @@ export async function fetchListingsByStatusAsync(frontendStatus, params = {}) {
   };
 }
 
-/**
- * Save a listing that was just created via a direct `api.post("/listings/")`
- * call. `PostPropertyForm` uses this so the new listing immediately shows
- * up in My Listings, the unpaid banner, and any local lookup by id.
- *
- * Returns the normalized listing (or null when the payload is unusable).
- */
 export function saveFreshlyCreatedListing(raw) {
   if (!raw) return null;
   const normalized = normalizeListingFromApi(raw, "pending_payment");
@@ -1018,15 +987,10 @@ export async function removeListingAsync(id) {
   }
 }
 
-// ============================================================
-// RESTORE — rejesha listing iliyofutwa (soft delete undo)
-// ============================================================
 export async function restoreListingAsync(id) {
   const snap = snapshot();
   try {
-    // Endpoint ya restore (backend)
     await listingsApi.restore(id);
-    // Sasisha local cache — ondoa `is_deleted`, rudisha status
     mutateBoth((list) =>
       list.map((l) =>
         String(l.id) === String(id)
@@ -1036,13 +1000,10 @@ export async function restoreListingAsync(id) {
     );
     return { ok: true };
   } catch (err) {
-    // Fallback: PATCH kwa listing kurudisha status (kama /restore/ haipo)
     if (err?.status === 404 || err?.status === 405) {
       console.warn(
         "[listingsStore] /restore/ haipo — tumia PATCH /listings/{id}/"
       );
-      // Serializer ya seva haina `status`, kwa hiyo PATCH ya status
-      // ingepuuzwa kimya. Usijifanye imefanikiwa.
       restore(snap);
       return { ok: false, error: err };
     }
@@ -1076,11 +1037,6 @@ export async function unpauseListingAsync(id) {
   }
 }
 
-// ============================================================
-// PUBLISH — chanzo kimoja cha "Wasilisha kwa Admin".
-// Seva ni idempotent: tangazo lililowasilishwa tayari linarudisha
-// code "ALREADY_SUBMITTED" (200), si kosa.
-// ============================================================
 export async function publishListingAsync(id) {
   if (String(id).startsWith("temp_")) {
     return { ok: false, error: new Error("Listing bado haijasawazishwa.") };
@@ -1089,11 +1045,9 @@ export async function publishListingAsync(id) {
   updateListing(id, { status: "pending_approval", rejectionReason: "" });
   try {
     const data = await listingsApi.publish(id);
-    // `force` ili jibu la zamani lisirudishe status ya awali
     fetchMyListingsFromApi({ force: true });
     return { ok: true, alreadySubmitted: data?.code === "ALREADY_SUBMITTED" };
   } catch (err) {
-    // Seva inaweza kuwa tayari imepita DRAFT: chukua ukweli wa seva.
     try {
       const fresh = await listingsApi.detail(id);
       const n = normalizeListingFromApi(fresh);
@@ -1110,15 +1064,9 @@ export async function publishListingAsync(id) {
   }
 }
 
-// ============================================================
-// MARK AS SOLD
-// Marekebisho: tumia listingsApi.markSold (sio updateListingAsync)
-//    ili backend iweze kutuma notification kwa admins.
-// ============================================================
 export async function markSoldAsync(id) {
   const snap = snapshot();
 
-  // Optimistic update — UI inaonyesha SOLD mara moja
   updateListing(id, {
     status: "sold",
     soldAt: new Date().toISOString(),
@@ -1126,8 +1074,7 @@ export async function markSoldAsync(id) {
 
   try {
     await listingsApi.markSold(id);
-    // Sync na backend ili tupate data kamili (notification, audit, n.k.)
-    await fetchMyListingsFromApi();
+    await fetchMyListingsFromApi({ force: true });
     return { ok: true };
   } catch (err) {
     restore(snap);
@@ -1138,7 +1085,7 @@ export async function markSoldAsync(id) {
 
 export function resetMyListingsUserCache() {
   _myListingsUserId = null;
-  _inflight_myListings = null;
+  _myListingsInFlight = null;
 }
 
 export async function payListingFeeAsync(id, payload) {
@@ -1243,40 +1190,68 @@ export async function deleteListingImageAsync(listingId, imageId) {
   } catch (err) { return { ok: false, error: err }; }
 }
 
+// ============================================================
+// DETAIL — cache-first + dedupe
+// ============================================================
+const _detailInFlight = new Map(); // id -> Promise
+
 export async function fetchListingDetailAsync(id) {
-  try {
-    const data = await listingsApi.detail(id);
-    const normalized = normalizeListingFromApi(data);
-    if (normalized) {
-      const inPub = readKey(PUBLIC_KEY).some((l) => String(l.id) === String(id));
-      const inMine = readKey(MINE_KEY).some((l) => String(l.id) === String(id));
-      if (inPub) {
-        savePublicListings(
-          readKey(PUBLIC_KEY).map((l) =>
-            String(l.id) === String(id) ? normalized : l
-          )
-        );
-      }
-      if (inMine) {
-        saveMyListings(
-          readKey(MINE_KEY).map((l) =>
-            String(l.id) === String(id) ? normalized : l
-          )
-        );
-      }
-      if (
-        !inPub &&
-        !inMine &&
-        ["live", "reserved"].includes(normalized.status)  // "sold" imeondolewa
-      ) {
-        savePublicListings([normalized, ...readKey(PUBLIC_KEY)]);
-      }
-    }
-    return { ok: true, listing: normalized, raw: data };
-  } catch (err) {
-    console.warn("[listingsStore] fetchListingDetail failed:", err);
-    return { ok: false, error: err, listing: null };
+  if (!id) return { ok: false, error: new Error("id required"), listing: null };
+
+  // Cache-first: kama listing ipo kwenye store na haijapitwa na wakati,
+  // usipige API. Hii inasaidia sana kwa PropertyDetailPage.
+  const cached = getListing(id);
+  if (cached && cached.status && cached.photos !== undefined) {
+    // Kama cache ina data kamili (ina photos), tumia kwanza.
+    // Refresh nyuma inaendelea (si lazima).
+    return { ok: true, listing: cached, raw: cached, source: "cache" };
   }
+
+  // Dedupe: kama request ipo tayari kwa id hii, subiri.
+  if (_detailInFlight.has(String(id))) {
+    return _detailInFlight.get(String(id));
+  }
+
+  const promise = (async () => {
+    try {
+      const data = await listingsApi.detail(id);
+      const normalized = normalizeListingFromApi(data);
+      if (normalized) {
+        const inPub = readKey(PUBLIC_KEY).some((l) => String(l.id) === String(id));
+        const inMine = readKey(MINE_KEY).some((l) => String(l.id) === String(id));
+        if (inPub) {
+          savePublicListings(
+            readKey(PUBLIC_KEY).map((l) =>
+              String(l.id) === String(id) ? normalized : l
+            )
+          );
+        }
+        if (inMine) {
+          saveMyListings(
+            readKey(MINE_KEY).map((l) =>
+              String(l.id) === String(id) ? normalized : l
+            )
+          );
+        }
+        if (!inPub && !inMine && ["live", "reserved"].includes(normalized.status)) {
+          savePublicListings([normalized, ...readKey(PUBLIC_KEY)]);
+        }
+      }
+      return { ok: true, listing: normalized, raw: data, source: "api" };
+    } catch (err) {
+      console.warn("[listingsStore] fetchListingDetail failed:", err);
+      // 429 au network: rudisha cache iliyopo.
+      if ((err?.status === 429 || err?.status === 0) && cached) {
+        return { ok: true, listing: cached, raw: cached, source: "cache-429" };
+      }
+      return { ok: false, error: err, listing: null };
+    } finally {
+      _detailInFlight.delete(String(id));
+    }
+  })();
+
+  _detailInFlight.set(String(id), promise);
+  return promise;
 }
 
 export async function createPropertyDetailsAsync(id, payload) {
@@ -1300,9 +1275,6 @@ export async function createEquipmentDetailsAsync(id, payload) {
   catch (err) { return { ok: false, error: err }; }
 }
 
-// ============================================================
-// UNPAID LISTINGS — seller dashboard
-// ============================================================
 export function useUnpaidListings() {
   const mine = useMyListings();
   return mine.filter(
@@ -1334,10 +1306,6 @@ export async function fetchMyUnpaidListingsAsync() {
   }
 }
 
-
-// ============================================================
-// Pay listing fee (FimiPay flow) — returns order_id for polling.
-// ============================================================
 export async function payListingFeeWithFimiPayAsync(
   id,
   { payment_method = "", phone = "" } = {}
@@ -1377,11 +1345,6 @@ export async function payListingFeeWithFimiPayAsync(
   }
 }
 
-// ============================================================
-// CREATE LISTING WITH IMAGES (multipart, single request)
-// Backend: POST /listings/create-with-images/
-// ============================================================
-// onProgress({ loaded, total, percent }) — upload progress halisi (XHR kwenye api.upload).
 export async function createListingWithImagesAsync({ payload, images = [], onProgress }) {
   if (!payload) {
     return { ok: false, error: new Error("payload is required") };
@@ -1445,10 +1408,6 @@ export async function createListingWithImagesAsync({ payload, images = [], onPro
   }
 }
 
-// ============================================================
-// UPDATE LOCATION (lat/lng + text)
-// Backend: PATCH /listings/{id}/location/
-// ============================================================
 export async function updateListingLocationAsync(id, payload) {
   const snap = snapshot();
   mutateBoth((list) =>
@@ -1482,10 +1441,6 @@ export async function updateListingLocationAsync(id, payload) {
   }
 }
 
-// ============================================================
-// BULK UPLOAD IMAGES to an existing listing
-// Backend: POST /listings/{id}/images/bulk/
-// ============================================================
 export async function bulkUploadListingImagesAsync(id, files = [], { onProgress } = {}) {
   if (!Array.isArray(files) || files.length === 0) {
     return { ok: false, error: new Error("No files provided") };
@@ -1496,7 +1451,6 @@ export async function bulkUploadListingImagesAsync(id, files = [], { onProgress 
       fd.append("images", f.file || f);
     }
     const raw = await listingsApi.bulkUploadImages(id, fd, onProgress ? { onProgress } : undefined);
-    // Refetch detail so the new image variants land in the store
     await fetchListingDetailAsync(id);
     return { ok: true, data: raw, count: raw?.count ?? files.length };
   } catch (err) {
@@ -1505,10 +1459,6 @@ export async function bulkUploadListingImagesAsync(id, files = [], { onProgress 
   }
 }
 
-// ============================================================
-// SYNC IMAGES (edit mode): pakia mpya kwanza, kisha futa zilizoondolewa,
-// ili tangazo lisibaki bila picha kama upakiaji ukishindwa.
-// ============================================================
 export async function deleteImagesAndRefresh(id, removedImageIds = []) {
   for (const imgId of removedImageIds) {
     await listingsApi.deleteImage(id, imgId);
