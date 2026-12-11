@@ -80,6 +80,25 @@ function reservedTimes(count, lang) {
   return lang === "sw" ? `mara ${n}` : `${n} ${n === 1 ? "time" : "times"}`;
 }
 
+// ============================================================
+// FIX: stripSummary — ondoa buildSummary() kutoka description
+//
+// PostPropertyForm inaunganisha `base.description` na `buildSummary()`
+// (fields za kategoria) kwenye `description`. PropertyDetailPage
+// inaonyesha `description` KAMILI, kisha AttributesTable inaonyesha
+// fields zilezile -> duplicate.
+//
+// stripSummary inatambua sehemu ya mwisho ya buildSummary (inaisha na
+// `Eneo: ` au `Location: `) na kuiondoa.
+// ============================================================
+function stripSummary(d = "") {
+  const parts = String(d || "").split("\n\n");
+  if (parts.length && /(^|\n)(Eneo|Location): /.test(parts[parts.length - 1])) {
+    parts.pop();
+  }
+  return parts.join("\n\n").trim();
+}
+
 // Countdown component kwa ajili ya reservation
 function ReservationCountdown({ expiresInSeconds, lang }) {
   const [timeLeft, setTimeLeft] = useState(expiresInSeconds);
@@ -260,6 +279,10 @@ function FeatureItem({ icon: Icon, label, value }) {
 
 function FeaturesSection({ property, lang }) {
   const items = [];
+
+  // FIX: FeaturesSection inaonyesha fields hizi PEKEE.
+  // AttributesTable inaruka keys hizi (FEATURE_EXTRA_KEYS) ili
+  // zisiwarudie.
   if (property.bedrooms) items.push({ icon: Bed, label: t(lang, "Vyumba vya Kulala", "Bedrooms"), value: property.bedrooms });
   if (property.bathrooms) items.push({ icon: Bath, label: t(lang, "Bafu", "Bathrooms"), value: property.bathrooms });
   if (property.area) items.push({ icon: Maximize, label: t(lang, "Ukubwa", "Size"), value: property.area });
@@ -280,11 +303,39 @@ function FeaturesSection({ property, lang }) {
   );
 }
 
+// ============================================================
+// FIX: AttributesTable — ondoa duplicate
+//
+// Kuna vyanzo viwili vinavyoweza kuonyesha fields zilezile:
+//   1. FeaturesSection (property.bedrooms, property.bathrooms, n.k.)
+//   2. AttributesTable (attrs.vyumba, attrs.bafu, n.k.)
+//
+// FeaturesSection haitumiki kwenye ukurasa huu kwa sasa, lakini
+// tunaiweka tayari kwa siku zijazo. Kwa sasa, duplicate kubwa ni
+// kati ya `description` (ina buildSummary()) na `AttributesTable`.
+// stripSummary() inaondoa buildSummary() kutoka `description`,
+// kwa hiyo AttributesTable inabaki chanzo kimoja cha fields.
+//
+// FEATURE_EXTRA_KEYS inaruka keys za extra zinazohusiana na
+// FeaturesSection (kama itatumika baadaye).
+// ============================================================
+const FEATURE_EXTRA_KEYS = new Set([
+  "vyumba",         // -> bedrooms
+  "bafu",           // -> bathrooms
+  "ukubwa",         // -> area (ukubwa wa kiwanja/nyumba)
+  "ukubwa_nyumba",  // -> area_sqm
+  "year",           // -> year
+  "title",          // -> titleStatus
+  "brand",          // -> make
+  "mileage",        // -> mileage
+  "aina",           // -> type (kwa mashine, biashara)
+  "hours",          // -> hours
+]);
+
 function AttributesTable({ property, lang }) {
   const rows = useMemo(() => {
     const out = [];
     const categoryKey = property.category;
-    // FIX: Hakikisha CATEGORY_EXTRA na attrs ni objects halali
     const baseFields = CATEGORY_EXTRA?.[categoryKey] || [];
     const cfg = getPostingConfig(categoryKey) || {};
     const attrs = property.attributes && typeof property.attributes === "object" ? property.attributes : {};
@@ -293,7 +344,6 @@ function AttributesTable({ property, lang }) {
       if (raw === undefined || raw === null) return null;
       const str = String(raw).trim();
       if (str === "") return null;
-      // FIX: Hakikisha f.options ni array
       const opt = Array.isArray(f.options) ? f.options.find((op) => String(op.value) === str) : null;
       return opt ? (opt.label?.[lang] || opt.label?.sw || str) : str;
     };
@@ -306,6 +356,7 @@ function AttributesTable({ property, lang }) {
           value: mode.label?.[lang] || mode.label?.sw || attrs.mode,
         });
         (mode.extra || []).forEach((f) => {
+          if (FEATURE_EXTRA_KEYS.has(f.key)) return;
           const v = resolveValue(f, attrs[f.key]);
           if (v !== null) {
             out.push({
@@ -318,6 +369,7 @@ function AttributesTable({ property, lang }) {
     }
 
     baseFields.forEach((f) => {
+      if (FEATURE_EXTRA_KEYS.has(f.key)) return;
       if (cfg.modes && cfg.modes.some((m) => (m.extra || []).some((mf) => mf.key === f.key))) {
         return;
       }
@@ -337,6 +389,8 @@ function AttributesTable({ property, lang }) {
       out.push({ label: t(lang, "Wilaya", "District"), value: attrs.district });
     }
     if (attrs.area) {
+      // `attrs.area` ni eneo (Mbezi), si ukubwa. FeaturesSection
+      // inaonyesha `property.area` (ukubwa). Hizi ni tofauti.
       out.push({ label: t(lang, "Eneo", "Area"), value: attrs.area });
     }
 
@@ -484,10 +538,9 @@ function SellerCard({
           disabled={!!contactLoading}
           className="w-full bg-gold hover:bg-flame text-night py-2.5 rounded-xl font-semibold text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
         >
-          {/* FIX: Onyesha spinner kama inapakia */}
           {contactLoading === "deal" ? <Loader2 size={16} className="animate-spin" /> : <MessageSquare size={16} />}
-          {contactLoading === "deal" 
-            ? t(lang, "Inafungua...", "Opening...") 
+          {contactLoading === "deal"
+            ? t(lang, "Inafungua...", "Opening...")
             : t(lang, "Wasiliana na Muuzaji", "Contact Seller")}
         </button>
       )}
@@ -561,15 +614,13 @@ export default function PropertyDetailPage() {
   const isOwner = Boolean(user && ownerId != null && String(ownerId) === String(user.id));
 
   const savedIds = useSavedIds();
-  // FIX: Badilisha jina la parameter kutoka `id` kwenda `savedId` ili kuepuka kugongana na `id` ya useParams
   const isSaved = property ? savedIds.some((savedId) => String(savedId) === String(property.id)) : false;
-  
+
   const [hydrated, setHydrated] = useState(false);
   const [contactLoading, setContactLoading] = useState(null);
   const [activeTab, setActiveTab] = useState("details");
   const [fetchedImages, setFetchedImages] = useState([]);
 
-  // FIX: Unganisha API calls zote kwenye useEffect moja ili kuepuka double fetching
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
@@ -596,8 +647,7 @@ export default function PropertyDetailPage() {
       try {
         const detailRes = await fetchListingDetailAsync(id);
         if (cancelled) return;
-        
-        // Chukua picha kutoka kwenye detail response moja kwa moja
+
         if (detailRes?.ok && detailRes.listing) {
           const l = detailRes.listing;
           const urls = [
@@ -609,16 +659,15 @@ export default function PropertyDetailPage() {
             setFetchedImages(urls);
           }
         } else {
-            // Kama detail haikutoa picha, jaribu fetchListingImagesAsync
-            try {
-                const imagesRes = await fetchListingImagesAsync(id);
-                if (!cancelled && imagesRes?.ok) {
-                  const urls = extractUrls(imagesRes.images);
-                  if (urls.length > 0) setFetchedImages(urls);
-                }
-            } catch (err) {
-                console.warn("[PropertyDetail] images fetch failed:", err);
+          try {
+            const imagesRes = await fetchListingImagesAsync(id);
+            if (!cancelled && imagesRes?.ok) {
+              const urls = extractUrls(imagesRes.images);
+              if (urls.length > 0) setFetchedImages(urls);
             }
+          } catch (err) {
+            console.warn("[PropertyDetail] images fetch failed:", err);
+          }
         }
       } catch (err) {
         console.warn("[PropertyDetail] detail fetch failed:", err);
@@ -666,8 +715,6 @@ export default function PropertyDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, property]);
 
-  // Similar listings kutoka backend: GET /listings/{id}/similar/
-  // Backend ikishindwa/haipo → tunarudi kwenye client-side filter (fallback)
   const [similarIds, setSimilarIds] = useState(null);
   useEffect(() => {
     if (!id) return;
@@ -684,7 +731,6 @@ export default function PropertyDetailPage() {
           .map(String);
         if (!cancelled && ids.length > 0) setSimilarIds(ids);
       } catch (err) {
-        // 404/endpoint haipo — kimya, fallback inatumika
         if (!cancelled) console.debug("[PropertyDetail] similar API unavailable:", err?.status || err?.message);
       }
     })();
@@ -852,7 +898,7 @@ export default function PropertyDetailPage() {
     }
   };
 
-    const handleReportSeller = async () => {
+  const handleReportSeller = async () => {
     if (!user) {
       navigate("/login", {
         state: { from: `${location.pathname}${location.search}` },
@@ -893,7 +939,6 @@ export default function PropertyDetailPage() {
         priority: "HIGH",
       });
 
-      // Ujumbe wa mafanikio wenye link kwenda Safety & Support
       const ticketId = res?.id ?? res?.ticket_id;
       const ticketCode = res?.code ?? res?.ticket_code;
 
@@ -905,7 +950,6 @@ export default function PropertyDetailPage() {
         )
       );
 
-      // Mpeleke mtumiaji kwenye Safety & Support ikiwa una ticket id
       if (ticketId) {
         setTimeout(() => {
           navigate(`/dashboard/safety?ticket=${ticketId}`);
@@ -920,7 +964,7 @@ export default function PropertyDetailPage() {
     }
   };
 
-    const handleReport = async () => {
+  const handleReport = async () => {
     if (!user) {
       navigate("/login", {
         state: { from: `${location.pathname}${location.search}` },
@@ -965,7 +1009,6 @@ export default function PropertyDetailPage() {
         priority: "HIGH",
       });
 
-      // Ujumbe wa mafanikio wenye link kwenda Safety & Support
       const ticketId = res?.id ?? res?.ticket_id;
       const ticketCode = res?.code ?? res?.ticket_code;
 
@@ -977,7 +1020,6 @@ export default function PropertyDetailPage() {
         )
       );
 
-      // Mpeleke mtumiaji kwenye Safety & Support ikiwa una ticket id
       if (ticketId) {
         setTimeout(() => {
           navigate(`/dashboard/safety?ticket=${ticketId}`);
@@ -993,7 +1035,7 @@ export default function PropertyDetailPage() {
       setReporting(false);
     }
   };
-  
+
   const categoryLabel =
     CATEGORY_LABELS[property.category]?.[lang] ||
     CATEGORY_LABELS[property.category]?.sw ||
@@ -1141,8 +1183,10 @@ export default function PropertyDetailPage() {
                   <div className="space-y-6">
                     <div>
                       <h3 className="font-semibold text-primary mb-3">{t(lang, "Maelezo", "Description")}</h3>
+                      {/* FIX: stripSummary() inaondoa buildSummary() (fields)
+                          kutoka description, ili AttributesTable isiwarudie. */}
                       <p className="text-secondary text-sm leading-relaxed whitespace-pre-line">
-                        {property.description || t(lang, "Hakuna maelezo yaliyotolewa.", "No description provided.")}
+                        {stripSummary(property.description) || t(lang, "Hakuna maelezo yaliyotolewa.", "No description provided.")}
                       </p>
                     </div>
 
