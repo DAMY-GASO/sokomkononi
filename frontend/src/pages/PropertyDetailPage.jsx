@@ -81,6 +81,7 @@ function reservedTimes(count, lang) {
 
 // ============================================================
 // stripSummary — ondoa buildSummary() kutoka description
+// (Tumika kama description ina fields zilizoongezwa na PostPropertyForm)
 // ============================================================
 function stripSummary(d = "") {
   const parts = String(d || "").split("\n\n");
@@ -280,9 +281,7 @@ function FeaturesSection({ property, lang }) {
   if (property.type) items.push({ icon: Settings, label: t(lang, "Aina", "Type"), value: property.type });
   if (property.hours) items.push({ icon: Settings, label: t(lang, "Saa za Matumizi", "Usage Hours"), value: property.hours });
 
-  if (items.length === 0) {
-    return <p className="text-sm text-secondary text-center py-4">{t(lang, "Hakuna sifa za ziada zilizoainishwa", "No additional features specified")}</p>;
-  }
+  if (items.length === 0) return null;
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
       {items.map((item, idx) => <FeatureItem key={idx} {...item} />)}
@@ -366,13 +365,7 @@ function AttributesTable({ property, lang }) {
     return out;
   }, [property, lang]);
 
-  if (rows.length === 0) {
-    return (
-      <p className="text-sm text-secondary text-center py-4">
-        {t(lang, "Hakuna taarifa za ziada zilizoainishwa", "No additional details specified")}
-      </p>
-    );
-  }
+  if (rows.length === 0) return null;
 
   return (
     <div className="overflow-hidden rounded-xl border border-hairline">
@@ -1124,6 +1117,13 @@ export default function PropertyDetailPage() {
               </div>
             </div>
 
+            {/* ============================================================
+                SWITCHER: Details / Location
+                - Tab "Details" inaonyesha:
+                    * FeaturesSection (kadi za haraka)
+                    * AttributesTable (table ya maelezo zaidi)
+                - Tab "Location" inaonyesha ramani
+                ============================================================ */}
             <div className="bg-card rounded-2xl border border-hairline overflow-hidden">
               <div className="flex border-b border-hairline">
                 <button
@@ -1146,32 +1146,16 @@ export default function PropertyDetailPage() {
 
               <div className="p-5">
                 {activeTab === "details" && (
-                  <div className="space-y-6">
-                    {/* SUMMARY — maelezo halisi ya bidhaa */}
-                    <div>
-                      <h3 className="font-semibold text-primary mb-3">
-                        {t(lang, "Muhtasari", "Summary")}
-                      </h3>
-                      <p className="text-secondary text-sm leading-relaxed whitespace-pre-line">
-                        {stripSummary(property.description) || t(lang, "Hakuna maelezo yaliyotolewa.", "No description provided.")}
-                      </p>
-                    </div>
+                  <div className="space-y-5">
+                    {/* Features za haraka (bedrooms, bathrooms, n.k.) */}
+                    <FeaturesSection property={property} lang={lang} />
 
-                    {/* MORE DETAILS — features + attributes */}
-                    <div>
-                      <h3 className="font-semibold text-primary mb-3">
-                        {t(lang, "Maelezo Zaidi", "More Details")}
-                      </h3>
-                      <FeaturesSection property={property} lang={lang} />
-                      <div className="mt-4">
-                        <AttributesTable property={property} lang={lang} />
-                      </div>
-                    </div>
+                    {/* Maelezo zaidi (attributes table) */}
+                    <AttributesTable property={property} lang={lang} />
                   </div>
                 )}
                 {activeTab === "location" && (
                   <div>
-                    <h3 className="font-semibold text-primary mb-4">{t(lang, "Mahali", "Location")}</h3>
                     <div className="mb-4 flex items-center gap-2 text-sm text-secondary">
                       <MapPin size={14} className="text-gold-ink shrink-0" />
                       <span>{property.location}</span>
