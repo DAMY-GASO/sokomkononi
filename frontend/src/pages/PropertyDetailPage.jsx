@@ -40,7 +40,6 @@ import {
   isLeadingActive,
 } from "./dashboard/components/shared";
 
-// Mmiliki wa tangazo anapelekwa hapa kuhariri.
 const ownerEditPath = (id) => `/dashboard/listings/edit/${id}`;
 
 const CATEGORY_ICONS = {
@@ -81,15 +80,7 @@ function reservedTimes(count, lang) {
 }
 
 // ============================================================
-// FIX: stripSummary — ondoa buildSummary() kutoka description
-//
-// PostPropertyForm inaunganisha `base.description` na `buildSummary()`
-// (fields za kategoria) kwenye `description`. PropertyDetailPage
-// inaonyesha `description` KAMILI, kisha AttributesTable inaonyesha
-// fields zilezile -> duplicate.
-//
-// stripSummary inatambua sehemu ya mwisho ya buildSummary (inaisha na
-// `Eneo: ` au `Location: `) na kuiondoa.
+// stripSummary — ondoa buildSummary() kutoka description
 // ============================================================
 function stripSummary(d = "") {
   const parts = String(d || "").split("\n\n");
@@ -99,7 +90,6 @@ function stripSummary(d = "") {
   return parts.join("\n\n").trim();
 }
 
-// Countdown component kwa ajili ya reservation
 function ReservationCountdown({ expiresInSeconds, lang }) {
   const [timeLeft, setTimeLeft] = useState(expiresInSeconds);
 
@@ -280,9 +270,6 @@ function FeatureItem({ icon: Icon, label, value }) {
 function FeaturesSection({ property, lang }) {
   const items = [];
 
-  // FIX: FeaturesSection inaonyesha fields hizi PEKEE.
-  // AttributesTable inaruka keys hizi (FEATURE_EXTRA_KEYS) ili
-  // zisiwarudie.
   if (property.bedrooms) items.push({ icon: Bed, label: t(lang, "Vyumba vya Kulala", "Bedrooms"), value: property.bedrooms });
   if (property.bathrooms) items.push({ icon: Bath, label: t(lang, "Bafu", "Bathrooms"), value: property.bathrooms });
   if (property.area) items.push({ icon: Maximize, label: t(lang, "Ukubwa", "Size"), value: property.area });
@@ -303,33 +290,17 @@ function FeaturesSection({ property, lang }) {
   );
 }
 
-// ============================================================
-// FIX: AttributesTable — ondoa duplicate
-//
-// Kuna vyanzo viwili vinavyoweza kuonyesha fields zilezile:
-//   1. FeaturesSection (property.bedrooms, property.bathrooms, n.k.)
-//   2. AttributesTable (attrs.vyumba, attrs.bafu, n.k.)
-//
-// FeaturesSection haitumiki kwenye ukurasa huu kwa sasa, lakini
-// tunaiweka tayari kwa siku zijazo. Kwa sasa, duplicate kubwa ni
-// kati ya `description` (ina buildSummary()) na `AttributesTable`.
-// stripSummary() inaondoa buildSummary() kutoka `description`,
-// kwa hiyo AttributesTable inabaki chanzo kimoja cha fields.
-//
-// FEATURE_EXTRA_KEYS inaruka keys za extra zinazohusiana na
-// FeaturesSection (kama itatumika baadaye).
-// ============================================================
 const FEATURE_EXTRA_KEYS = new Set([
-  "vyumba",         // -> bedrooms
-  "bafu",           // -> bathrooms
-  "ukubwa",         // -> area (ukubwa wa kiwanja/nyumba)
-  "ukubwa_nyumba",  // -> area_sqm
-  "year",           // -> year
-  "title",          // -> titleStatus
-  "brand",          // -> make
-  "mileage",        // -> mileage
-  "aina",           // -> type (kwa mashine, biashara)
-  "hours",          // -> hours
+  "vyumba",
+  "bafu",
+  "ukubwa",
+  "ukubwa_nyumba",
+  "year",
+  "title",
+  "brand",
+  "mileage",
+  "aina",
+  "hours",
 ]);
 
 function AttributesTable({ property, lang }) {
@@ -389,8 +360,6 @@ function AttributesTable({ property, lang }) {
       out.push({ label: t(lang, "Wilaya", "District"), value: attrs.district });
     }
     if (attrs.area) {
-      // `attrs.area` ni eneo (Mbezi), si ukubwa. FeaturesSection
-      // inaonyesha `property.area` (ukubwa). Hizi ni tofauti.
       out.push({ label: t(lang, "Eneo", "Area"), value: attrs.area });
     }
 
@@ -410,10 +379,7 @@ function AttributesTable({ property, lang }) {
       <table className="w-full text-sm">
         <tbody>
           {rows.map((row, idx) => (
-            <tr
-              key={idx}
-              className={idx % 2 === 0 ? "bg-card" : "bg-page"}
-            >
+            <tr key={idx} className={idx % 2 === 0 ? "bg-card" : "bg-page"}>
               <td className="px-4 py-2.5 font-medium text-secondary w-1/2 align-top">
                 {row.label}
               </td>
@@ -1181,20 +1147,25 @@ export default function PropertyDetailPage() {
               <div className="p-5">
                 {activeTab === "details" && (
                   <div className="space-y-6">
+                    {/* SUMMARY — maelezo halisi ya bidhaa */}
                     <div>
-                      <h3 className="font-semibold text-primary mb-3">{t(lang, "Maelezo", "Description")}</h3>
-                      {/* FIX: stripSummary() inaondoa buildSummary() (fields)
-                          kutoka description, ili AttributesTable isiwarudie. */}
+                      <h3 className="font-semibold text-primary mb-3">
+                        {t(lang, "Muhtasari", "Summary")}
+                      </h3>
                       <p className="text-secondary text-sm leading-relaxed whitespace-pre-line">
                         {stripSummary(property.description) || t(lang, "Hakuna maelezo yaliyotolewa.", "No description provided.")}
                       </p>
                     </div>
 
+                    {/* MORE DETAILS — features + attributes */}
                     <div>
                       <h3 className="font-semibold text-primary mb-3">
-                        {t(lang, "Taarifa za Kategoria", "Category Details")}
+                        {t(lang, "Maelezo Zaidi", "More Details")}
                       </h3>
-                      <AttributesTable property={property} lang={lang} />
+                      <FeaturesSection property={property} lang={lang} />
+                      <div className="mt-4">
+                        <AttributesTable property={property} lang={lang} />
+                      </div>
                     </div>
                   </div>
                 )}
