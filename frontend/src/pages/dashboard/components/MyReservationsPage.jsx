@@ -21,7 +21,7 @@ import { useLanguage } from "../../../context/LanguageContext.jsx";
 import { useAuth } from "../../../config/authStore.js";
 import { api } from "../../../api/client.js";
 import { usePollingRefresh } from "../hooks/usePollingRefresh.js";
-import { RESERVATION_STATUS } from "./dealStatus.js";
+import { RESERVATION_STATUS } from "../dealStatus.js";
 
 const POLL_INTERVAL_MS = 60_000;
 
