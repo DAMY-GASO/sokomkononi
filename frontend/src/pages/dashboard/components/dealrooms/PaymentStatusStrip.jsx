@@ -47,7 +47,7 @@ export default function PaymentStatusStrip({ deal, side, lang, onRefresh }) {
     : ps?.stage === "final_payment_due"
       ? ps?.finalPaymentDueAt
       : null;
-  const { ms, label } = useCountdown(timerIso);
+  const { ms, label } = useCountdown(timerIso, lang);
 
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");

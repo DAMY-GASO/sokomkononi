@@ -92,12 +92,17 @@ export function usePaymentProofActions({
     }
 
     const apiRes = await callApiOrFallback(() => confirmPaymentAsync(txId, ""));
-    if (!apiRes.offline && !apiRes.ok) {
+    // FIX: offline (404/501) si mafanikio — usiweke "completed" bila seva.
+    if (!apiRes.ok) {
       alert(
-        apiRes.error?.message ||
-          (lang === "sw"
-            ? "Imeshindwa kuthibitisha malipo."
-            : "Failed to confirm payment."),
+        apiRes.offline
+          ? lang === "sw"
+            ? "Backend haipatikani. Jaribu tena baadaye."
+            : "Backend unavailable. Try again later."
+          : apiRes.error?.message ||
+              (lang === "sw"
+                ? "Imeshindwa kuthibitisha malipo."
+                : "Failed to confirm payment."),
       );
       return;
     }

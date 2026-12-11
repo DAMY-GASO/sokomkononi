@@ -22,13 +22,14 @@ import DealMessageList from "./DealMessageList.jsx";
 import PaymentStatusStrip from "./PaymentStatusStrip.jsx";
 import { FALLBACK_DEAL_STATUS, getDealStatus } from "./dealStatus.js";
 import { cleanMoneyInput } from "./paymentInputHelpers.js";
+import {
+  FREE_RESERVATION_HOURS,
+  isPendingPaymentActive,
+} from "./reservationHelpers.js";
 import { dealsApi } from "../../../../api/deals.js";
 import { explainApiError } from "../../../../api/apiErrors.js";
 import { getCategoryIcon } from "../../../../config/categoriesStore.js";
-import {
-  useActiveReservationTiers,
-  useReservationSettings,
-} from "../../../../config/feePolicy.js";
+import { useReservationSettings } from "../../../../config/feePolicy.js";
 import { useNavigate } from "react-router-dom";
 
 // ============================================================
@@ -263,15 +264,16 @@ export default function DealDetail({
   const reservationPaid = reservationPaidStatuses.includes(deal.status);
 
   const reservationSettings = useReservationSettings();
-  const reservationTiers = useActiveReservationTiers();
   const reservationEnabled = reservationSettings?.is_enabled !== false;
-  const FREE_RESERVATION_FALLBACK_HOURS = 48;
 
+  // FIX: reservation inaruhusiwa tu baada ya kukubaliana bei ("accepted") —
+  // awali banner ilionekana mapema kisha ikakataliwa na alert. pendingPayment
+  // ya zamani (> dakika 15) haizuii tena kureserve.
   const canReserve =
     canInteract &&
     isBuyer &&
-    ["negotiating", "offer_sent", "accepted"].includes(deal.status) &&
-    !deal.pendingPayment &&
+    deal.status === "accepted" &&
+    !isPendingPaymentActive(deal.pendingPayment) &&
     !deal.reservationPaidAt;
 
   const showReservedBanner = isBuyer && reservationPaid;
@@ -341,8 +343,7 @@ export default function DealDetail({
     setFreeReserving(true);
     try {
       await handleReserveSuccess({
-        hours:
-          reservationTiers?.[0]?.hours ?? FREE_RESERVATION_FALLBACK_HOURS,
+        hours: FREE_RESERVATION_HOURS, // siku 3, si tier
         fee: 0,
         method: "free",
         phone: null,

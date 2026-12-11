@@ -17,16 +17,9 @@ import {
   updateDeal as updateDealInStore,
 } from "../../../../config/dealsStore.js";
 import { mergeServerDeal } from "./messageHelpers.js";
+import { RESERVABLE_STATUSES } from "./dealStatus.js";
 
-// Hali ambazo transaction inaweza kuundwa / reservation inaruhusiwa.
-// Backend inakataa kuunda transaction kama deal bado haijakubaliana bei.
-const RESERVABLE_STATUSES = [
-  "accepted",
-  "reserved",
-  "awaiting_final_payment",
-  "payment_proof_submitted",
-  "completed",
-];
+// RESERVABLE_STATUSES sasa inatoka dealStatus.js (chanzo kimoja).
 
 export function useDealHelpers({
   deals,
@@ -34,6 +27,7 @@ export function useDealHelpers({
   setTransactionIds,
   transactionIds,
   updateDeal,
+  user,
 }) {
   // Tafuta transaction id bila kuunda mpya. Seller mara nyingi hana
   // `transactionId` kwenye deal iliyohifadhiwa, kwa hiyo tunaiuliza seva.
@@ -61,11 +55,14 @@ export function useDealHelpers({
     } catch {
       /* noop */
     }
-    // 2. Jaribu paymentProof kama ina transaction id
+    // 2. Jaribu paymentProof — tumia transaction id tu kama seva inaitoa wazi.
+    // FIX: awali ilitumia `pp.id` (id ya uthibitisho, si ya transaction) —
+    // ingeweza kuthibitisha/kukataa malipo kwenye transaction isiyo sahihi.
     try {
       if (typeof dealsApi.paymentProof === "function") {
         const pp = await dealsApi.paymentProof(roomId);
-        if (remember(pp?.id)) return pp.id;
+        const ppTx = pp?.transaction_id ?? pp?.transaction?.id ?? null;
+        if (remember(ppTx)) return ppTx;
       }
     } catch {
       /* noop */
@@ -144,9 +141,12 @@ export function useDealHelpers({
     const d = deals.find((x) => String(x.id) === String(id));
     if (!d) return;
     try {
-      const res = await fetchDealDetailAsync(d.dealRoomId || d.id);
+      // FIX: pitisha user?.id ili sender itafsiriwe sawa ("me"/"them").
+      const res = await fetchDealDetailAsync(d.dealRoomId || d.id, user?.id);
       if (res?.ok && res.deal) {
-        updateDealInStore(id, (prev) => mergeServerDeal(prev, res.deal));
+        updateDealInStore(id, (prev) =>
+          mergeServerDeal(prev, res.deal, user?.id),
+        );
       }
     } catch {
       /* noop */

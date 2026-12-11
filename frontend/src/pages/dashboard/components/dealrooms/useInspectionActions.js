@@ -78,77 +78,39 @@ export function useInspectionActions({
       );
     }
 
-    if (apiRes && !apiRes.offline && !apiRes.ok) {
+    if (!apiRes) return;
+    // FIX: offline (404/501) si mafanikio — usibadilishe hali ya deal bila seva.
+    if (!apiRes.ok) {
       alert(
-        apiRes.error?.message ||
-          (lang === "sw" ? "Imeshindwa kusasisha." : "Failed to update."),
+        apiRes.offline
+          ? lang === "sw"
+            ? "Backend haipatikani. Jaribu tena baadaye."
+            : "Backend unavailable. Try again later."
+          : apiRes.error?.message ||
+              (lang === "sw" ? "Imeshindwa kusasisha." : "Failed to update."),
       );
       return;
     }
 
-    const baseNote =
-      {
-        READY_FOR_FINAL_PAYMENT:
-          lang === "sw"
-            ? "Mnunuzi ameridhika na ukaguzi — tayari kwa malipo ya mwisho."
-            : "Buyer is satisfied with the inspection — ready for final payment.",
-        REQUEST_NEGOTIATION:
-          lang === "sw"
-            ? "Mnunuzi ameomba negotiation nyingine baada ya ukaguzi."
-            : "Buyer requested another negotiation after inspection.",
-        NOT_AS_DESCRIBED:
-          lang === "sw"
-            ? "Mnunuzi ameripoti: bidhaa/mali sio kama ilivyoelezwa."
-            : "Buyer reported: the property is not as described.",
-        CANCEL:
-          lang === "sw"
-            ? "Mnunuzi ameghairi deal baada ya ukaguzi."
-            : "Buyer cancelled the deal after inspection.",
-      }[outcome] || "";
-
-    const fullNote = note
-      ? `${baseNote} ${lang === "sw" ? "Sababu" : "Reason"}: ${note}`
-      : baseNote;
-
-    // Mtandaoni: seva inaunda ujumbe wa SYSTEM. Ujumbe wa ndani ni wa offline tu.
-    const localMessages = apiRes?.offline
-      ? {
-          messages: [
-            ...deal.messages,
-            {
-              id: `m_${Date.now()}`,
-              sender: "me",
-              kind: "USER",
-              isHidden: false,
-              text: fullNote,
-              at: new Date().toISOString(),
-            },
-          ],
-        }
-      : {};
 
     if (outcome === "READY_FOR_FINAL_PAYMENT") {
       updateDeal(id, {
         status: "awaiting_final_payment",
-        ...localMessages,
       });
     } else if (outcome === "REQUEST_NEGOTIATION") {
       updateDeal(id, {
         status: "disputed",
         disputeNote: note,
-        ...localMessages,
       });
     } else if (outcome === "NOT_AS_DESCRIBED") {
       updateDeal(id, {
         status: "disputed",
         disputeNote: note,
-        ...localMessages,
       });
     } else if (outcome === "CANCEL") {
       updateDeal(id, {
         status: "cancelled",
         cancelNote: note,
-        ...localMessages,
       });
     }
     await refreshDeal(id);

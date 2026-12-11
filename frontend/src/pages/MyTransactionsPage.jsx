@@ -192,8 +192,12 @@ export default function MyTransactionsPage() {
   // ═══════════════════════════════════════════════════════════
   // Filter: completed pekee
   // ═══════════════════════════════════════════════════════════
+  
   const completedTx = useMemo(
-    () => transactions.filter((tr) => tr.status === "completed"),
+    () =>
+      transactions.filter(
+        (tr) => tr.status === "completed" && Number(tr.amount || 0) > 0
+      ),
     [transactions]
   );
 
@@ -260,12 +264,21 @@ export default function MyTransactionsPage() {
   // ═══════════════════════════════════════════════════════════
   // RECEIPT DOWNLOAD — tumia rawId
   // ═══════════════════════════════════════════════════════════
-  const handleDownloadReceipt = async (tr) => {
+    const handleDownloadReceipt = async (tr) => {
+    // FIX: free mode — hakuna receipt ya TZS 0.
+    if (Number(tr.amount || 0) <= 0) {
+      setPageError(
+        t(
+          "Muamala huu hauna risiti (hakuna malipo yaliyofanyika).",
+          "This transaction has no receipt (no payment was made)."
+        )
+      );
+      return;
+    }
     setReceiptBusyId(tr.id);
     setPageError("");
     try {
       const backendId = tr.rawId || tr.id;
-      // `type` inazuia mgongano wa ID (ListingFee #5 vs Transaction #5)
       const typeParam = tr.type ? `?type=${encodeURIComponent(tr.type)}` : "";
       const blob = await downloadFile(
         `/finance/transactions/${backendId}/receipt/${typeParam}`

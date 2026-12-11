@@ -1117,7 +1117,9 @@ export default function DealRoomViewer({
       : deal.askingPrice || 0;
 
   const hasReservation =
-    (deal.reservationFee ?? 0) > 0 || Boolean(deal.reservationPaidAt);
+     deal.fee_waived === true ||
+      Number(reservationFee || 0) > 0 ||
+      (!!deal.reservationPaidAt && Number(reservationFee || 0) > 0);
 
   const reports = Array.isArray(deal.reports) ? deal.reports : [];
   const hasReports = reports.length > 0;

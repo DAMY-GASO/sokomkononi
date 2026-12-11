@@ -1,16 +1,12 @@
 // ============================================================
-// useActivityEvents.js  — v2 (parity na katalogi ya Recent Activity)
+// useActivityEvents.js — v3 (parity na katalogi ya Recent Activity)
 //
-// Vyanzo:
-//   • finance rows (origin "finance")        → ada / bundle (Malipo)
-//   • transactions rows (origin "transactions") → lifecycle ya muamala
-//   • deals, saved snapshots, listings za mtumiaji
-//
-// Sheria kuu:
-//   - Event isiyo na tarehe haionyeshwi (inaandikwa console kwenye DEV)
-//   - Muuzaji anaona wording ya muuzaji, mnunuzi ya mnunuzi
-//     (id isipojulikana → event inaonyeshwa)
-//   - Hakuna pending / failed / "listing imewekwa" / "recently viewed"
+// Marekebisho (free mode + typo):
+//  - RESERVED.seller: "Mnunuzi ameweka reservation" (hakuna "amelipia").
+//    Free ina payment_status=NOT_REQUIRED lakini Transaction.status=RESERVED
+//    — tuseme "ameweka", si "amelipia".
+//  - "Umefuta" → "Umelipa" kwenye fee rows.
+//  - feeRows zenye amount=0 hazionyeshwi (free mode).
 // ============================================================
 import { useMemo } from "react";
 import {
@@ -60,13 +56,13 @@ function getBundleIcon(tx) {
   return { icon: Package, color: COLORS.gold };
 }
 
-// Lifecycle ya muamala — [Kiswahili, English] kwa kila upande.
-// Tab: "payment" kwa awaiting_confirmation na completed, "deal" kwa zilizobaki.
+// FIX: seller wording — "ameweka reservation", si "amelipia".
+// Free ina payment_status=NOT_REQUIRED; "amelipia" ni uongo.
 const RESERVED = {
   tab: "deal",
   icon: CreditCard,
   color: COLORS.green,
-  seller: ["Mnunuzi amelipia reservation", "Buyer paid the reservation"],
+  seller: ["Mnunuzi ameweka reservation", "Buyer placed a reservation"],
   buyer: ["Reservation yako imewashwa", "Your reservation is active"],
 };
 const LIFECYCLE = {
@@ -136,9 +132,6 @@ const LIFECYCLE = {
   },
 };
 
-// Backend haina status "decided_accept" wala "awaiting_confirmation":
-// zote mbili ni READY_FOR_FINAL_PAYMENT. Tunazitofautisha kwa uwepo wa
-// ushahidi wa malipo ya mwisho (has_final_payment_proof).
 function lifecycleKey(tx) {
   if (tx.status === "ready_for_final_payment") {
     return tx.hasFinalPaymentProof ? "awaiting_confirmation" : "decided_accept";
@@ -161,33 +154,34 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
   const myListings = useMyListings();
   const allListings = usePublicListings();
   const deals = useDeals(currentUserId);
-  // Hook moja; tunagawanya kwa `origin` (finance vs transactions).
   const allTransactions = useTransactions();
   const savedIds = useSavedIds();
   const savedSnapshots = useSavedSnapshots();
 
   return useMemo(() => {
     const events = [];
-    const feeRows = allTransactions.filter((tx) => tx.origin !== "transactions");
+    // FIX (free mode): feeRows zenye amount=0 hazionyeshwi.
+    // Boost/leading/advertisement/reservation za free zina amount=0.
+    const feeRows = allTransactions.filter(
+      (tx) =>
+        tx.origin !== "transactions" && Number(tx.amount || 0) > 0
+    );
     const lifecycleRows = allTransactions.filter(
       (tx) => tx.origin === "transactions"
     );
 
-    // Id isipojulikana (ya mtumiaji au ya muamala) → onyesha event.
     const isMine = (txUserId) =>
       currentUserId == null ||
       txUserId == null ||
       String(txUserId) === String(currentUserId);
 
     // ── Listing boosts (muuzaji) ──────────────────────────────
-    // Tarehe = ya KUANZA boost (si ya kuisha). Isipokuwepo, event inarukwa.
-    // Malipo ya boost yanaonekana hata hivyo kama ada.
     if (side === "seller") {
       const now = Date.now();
       myListings.forEach((l) => {
         const expiry = l.boostExpiresAt || l.boostedUntil;
         const start = l.boostStartedAt;
-        if (!expiry || new Date(expiry).getTime() <= now) return; // si active
+        if (!expiry || new Date(expiry).getTime() <= now) return;
         if (!start) return;
         events.push({
           id: `listing_boosted_${l.id}`,
@@ -205,7 +199,6 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
     }
 
     // ── Saved (mnunuzi) ───────────────────────────────────────
-    // Inatumia snapshot ya saved; haitegemei listing kuwa bado public.
     if (side === "buyer") {
       savedIds.forEach((id) => {
         const snap = savedSnapshots?.[id];
@@ -230,9 +223,8 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
     // ── Lifecycle ya muamala (transactionsApi.mine pekee) ─────
     lifecycleRows.forEach((tx) => {
       const meta = LIFECYCLE[lifecycleKey(tx)];
-      if (!meta) return; // pending, failed, n.k. hazitoi event
+      if (!meta) return;
 
-      // Muuzaji aone upande wa muuzaji, mnunuzi wa mnunuzi.
       const roleId = side === "seller" ? tx.sellerId : tx.buyerId;
       if (!isMine(roleId)) return;
 
@@ -266,7 +258,7 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
         d.messages?.length > 0 &&
         d.updatedAt &&
         new Date(d.updatedAt).getTime() >
-          Date.now() - 30 * 24 * 60 * 60 * 1000; // siku 30
+          Date.now() - 30 * 24 * 60 * 60 * 1000;
 
       if (!isCompleted && !isDisputed && !isCancelled && !hasRecentMessages) {
         return;
@@ -316,7 +308,7 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
       });
     });
 
-    // ── ADA (finance pekee, status completed) ─────────────────
+    // ── ADA (finance pekee, status completed, amount > 0) ─────
     feeRows
       .filter((tx) => tx.status === "completed")
       .forEach((tx) => {
@@ -364,13 +356,13 @@ export function useActivityEvents(side = "seller", onNavigate = () => {}) {
           type: "payment",
           icon,
           color,
-          title: t(`Umefuta ${sw}${q}`, `You paid ${en}${q}`),
-          at: tx.at, // paid_at → created_at → updated_at (kwenye normalizer)
+          // FIX: "Umefuta" → "Umelipa".
+          title: t(`Umelipa ${sw}${q}`, `You paid ${en}${q}`),
+          at: tx.at,
           onClick: () => onNavigate("transactions"),
         });
       });
 
-    // ── Events zisizo na tarehe hazionyeshwi (zinaandikwa DEV) ──
     const dated = events.filter((e) => {
       if (e.at) return true;
       if (isDev) console.warn("[RecentActivity] event bila tarehe:", e.id);

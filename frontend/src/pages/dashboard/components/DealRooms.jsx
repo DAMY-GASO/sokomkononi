@@ -26,6 +26,7 @@ import WebSocketStatusBadge from "./dealrooms/WebSocketStatusBadge.jsx";
 import { dealsApi } from "../../../api/deals.js";
 import {
   fetchDealDetailAsync,
+  msgKey,
   updateDeal as updateDealInStore,
   useDeals,
 } from "../../../config/dealsStore.js";
@@ -117,13 +118,9 @@ export default function DealRooms({
   }, [initialDealId]);
 
   useEffect(() => {
-    if (!deals.length) {
-      if (selectedId != null) {
-        setSelectedId(null);
-        setMobileShowDetail(false);
-      }
-      return;
-    }
+    // FIX: usifute uteuzi wakati orodha bado inapakia (deep link / push).
+    // Simu haikwami: `showDetailPane` inarudisha orodha kama hakuna deal.
+    if (!deals.length) return;
     const exists = deals.some((d) => String(d.id) === String(selectedId));
     if (!exists) {
       setSelectedId(deals[0].id);
@@ -145,6 +142,7 @@ export default function DealRooms({
 
   const selectedDeal =
     deals.find((d) => String(d.id) === String(selectedId)) || deals[0];
+  const showDetailPane = mobileShowDetail && Boolean(selectedDeal);
   const updateDeal = (id, patchOrUpdater) => {
     updateDealInStore(id, patchOrUpdater);
   };
@@ -255,6 +253,12 @@ export default function DealRooms({
             sendStatus: "sent",
             system_code: p.system_code,
             system_data: p.system_data,
+            // FIX: getSystemText inasoma systemCode/systemData (camelCase);
+            // awali ujumbe wa SYSTEM kupitia WS ulikuwa tupu hadi refetch.
+            systemCode: p.system_code || null,
+            systemData: p.system_data || {},
+            senderName: p.sender_name || "",
+            status: p.status || null,
             sender_id: p.sender_id,
             senderId: p.sender_id,
           },
@@ -264,8 +268,31 @@ export default function DealRooms({
         updateDealInStore(dealId, (prev) => {
           const list = prev.messages || [];
 
-          // Kinga 1: Kama ujumbe huu tayari upo kwa ID
-          if (list.some((m) => String(m.id) === String(normalized.id))) {
+          // Kinga 1: tayari upo? Tumia key ya pamoja (id za ofa na ujumbe
+          // zinaweza kugongana).
+          const isOfferEvent =
+            data.type === "offer" || data.type === "offer_update";
+          const newKey = isOfferEvent
+            ? `offer:${normalized.id}`
+            : msgKey(normalized);
+          const existingIdx = list.findIndex((m) => msgKey(m) === newKey);
+          if (existingIdx >= 0) {
+            // FIX: offer_update inabadilisha hali ya ofa iliyopo
+            // (accepted/declined) badala ya kupuuzwa.
+            if (data.type === "offer_update") {
+              return {
+                ...prev,
+                messages: list.map((m, i) =>
+                  i === existingIdx
+                    ? {
+                        ...m,
+                        status: normalized.status ?? m.status,
+                        offerAmount: normalized.offerAmount ?? m.offerAmount,
+                      }
+                    : m,
+                ),
+              };
+            }
             return prev;
           }
 
@@ -417,6 +444,7 @@ export default function DealRooms({
     setTransactionIds,
     transactionIds,
     updateDeal,
+    user,
   });
 
   const { handleSendMessage, handleRetryMessage } = useMessageActions({
@@ -507,7 +535,7 @@ export default function DealRooms({
         <div
           style={{ borderColor: COLORS.sandLine }}
           className={`${
-            mobileShowDetail ? "hidden" : "flex"
+            showDetailPane ? "hidden" : "flex"
           } md:flex flex-col w-full md:w-80 shrink-0 border-r px-3 sm:px-4 pb-4 gap-2 overflow-y-auto`}
         >
           {deals.length === 0 ? (
@@ -534,7 +562,7 @@ export default function DealRooms({
 
         <div
           className={`${
-            mobileShowDetail ? "flex" : "hidden"
+            showDetailPane ? "flex" : "hidden"
           } md:flex flex-1 min-w-0 flex-col`}
         >
           {selectedDeal ? (

@@ -10,22 +10,21 @@ import { Loader2, ShieldCheck, X } from "lucide-react";
 import { PAYMENT_METHODS, formatHours } from "./dealStatus.js";
 import {
   calcReservationFee,
+  hydrateReservationFromApi,
   useActiveReservationTiers,
   useReservationSettings,
 } from "../../../../config/feePolicy.js";
 import { checkCredit } from "../../../../config/userCreditsStore.js";
 import {
-  cleanCardInput,
   cleanPhoneInput,
   isBankMethod,
   isMobileMoneyMethod,
 } from "./paymentInputHelpers.js";
+import { FREE_RESERVATION_HOURS } from "./reservationHelpers.js";
 
 // ============================================================
 // RESERVATION MODAL
 // ============================================================
-const FREE_RESERVATION_FALLBACK_HOURS = 48;
-
 export default function ReservationModal({
   open,
   onClose,
@@ -42,13 +41,24 @@ export default function ReservationModal({
   const [paymentMode, setPaymentMode] = useState("flat");
 
   const [phone, setPhone] = useState(user?.phone || "");
-  const [cardNumber, setCardNumber] = useState("");
 
   const settings = useReservationSettings();
   const tiers = useActiveReservationTiers();
   const isFeeDisabled = settings?.is_enabled === false;
+  // FIX: is_enabled = null => haijulikani (bado inapakia au imeshindwa).
+  // Awali ilichukuliwa kama "ada imewashwa" huku calcReservationFee ikirudisha 0.
+  const feeUnknown = settings?.is_enabled == null;
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
+
+  useEffect(() => {
+    if (open && feeUnknown) {
+      Promise.resolve(hydrateReservationFromApi.forceRefresh?.()).catch(
+        () => {}
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, feeUnknown]);
 
   useEffect(() => {
     if (!open) {
@@ -64,22 +74,26 @@ export default function ReservationModal({
 
   const selectedTier = tiers.find((t) => t.hours === selectedHours);
   // Free mode: tumia tier iliyochaguliwa au fallback hours
+  // FIX: muda mmoja wa bure kwa njia zote (modal na banner).
   const hours = isFeeDisabled
-    ? selectedTier?.hours ?? FREE_RESERVATION_FALLBACK_HOURS
+    ? FREE_RESERVATION_HOURS
     : selectedTier?.hours ?? 0;
   const fee = isFeeDisabled ? 0 : calcReservationFee(hours);
 
   // FIX: validSelection inaruhusu free mode hata bila tiers
-  const validSelection = isFeeDisabled ? true : !!selectedTier;
+  const validSelection = feeUnknown ? false : isFeeDisabled ? true : !!selectedTier;
 
   const creditInfo = checkCredit(user?.id, "reservation");
   const hasCredit = creditInfo.hasCredit && !isFeeDisabled;
   const reservationCreditRemaining = creditInfo.remaining || 0;
+  // FIX: credit ikiisha, usibaki kwenye "credit" mode (njia za malipo
+  // zingefichwa na kitufe kingebaki "Tumia Credit").
+  const mode = hasCredit ? paymentMode : "flat";
 
   const handlePay = async () => {
     if (!validSelection) return;
 
-    if (isFeeDisabled && paymentMode !== "credit") {
+    if (isFeeDisabled && mode !== "credit") {
       setPaying(true);
       try {
         await onConfirm({
@@ -95,7 +109,7 @@ export default function ReservationModal({
       return;
     }
 
-    if (paymentMode === "credit") {
+    if (mode === "credit") {
       setPaying(true);
       setError("");
       try {
@@ -125,19 +139,6 @@ export default function ReservationModal({
       }
     }
 
-    if (isBankMethod(method)) {
-      const cleanCard = String(cardNumber || "").replace(/\D/g, "");
-      if (cleanCard.length < 12) {
-        setError(
-          t(
-            "Tafadhali ingiza namba ya kadi sahihi (tarakimu 12+).",
-            "Please enter a valid card number (12+ digits)."
-          )
-        );
-        return;
-      }
-    }
-
     setPaying(true);
     setError("");
     try {
@@ -146,7 +147,7 @@ export default function ReservationModal({
         fee,
         method,
         phone: isMobileMoneyMethod(method) ? phone.trim() : null,
-        cardNumber: isBankMethod(method) ? cardNumber.trim() : null,
+        cardNumber: null, // kadi inakusanywa kwenye ukurasa salama wa FimiPay
       });
     } finally {
       setPaying(false);
@@ -206,8 +207,26 @@ export default function ReservationModal({
         </div>
 
         <div className="px-5 py-4">
-          {/* ── FREE MODE: onyesha tu ujumbe na hakuna form ya malipo ── */}
-          {isFeeDisabled ? (
+          {feeUnknown ? (
+            <div className="text-center py-4">
+              <p className="text-sm text-muted mb-3">
+                {t(
+                  "Inapakia mipangilio ya reservation...",
+                  "Loading reservation settings..."
+                )}
+              </p>
+              <button
+                onClick={() =>
+                  Promise.resolve(
+                    hydrateReservationFromApi.forceRefresh?.()
+                  ).catch(() => {})
+                }
+                className="text-xs font-semibold underline text-secondary"
+              >
+                {t("Jaribu tena", "Try again")}
+              </button>
+            </div>
+          ) : /* ── FREE MODE: onyesha tu ujumbe na hakuna form ya malipo ── */ isFeeDisabled ? (
             <>
               <div
                 className="rounded-xl border p-3 mb-3 text-center"
@@ -309,13 +328,13 @@ export default function ReservationModal({
                     className="flex-1 text-xs font-semibold px-3 py-2 rounded-full border"
                     style={{
                       background:
-                        paymentMode === "flat"
+                        mode === "flat"
                           ? COLORS.night
                           : "rgb(var(--c-card))",
                       color:
-                        paymentMode === "flat" ? COLORS.sand : COLORS.night,
+                        mode === "flat" ? COLORS.sand : COLORS.night,
                       borderColor:
-                        paymentMode === "flat"
+                        mode === "flat"
                           ? COLORS.night
                           : COLORS.sandLine,
                     }}
@@ -327,13 +346,13 @@ export default function ReservationModal({
                     className="flex-1 text-xs font-semibold px-3 py-2 rounded-full border"
                     style={{
                       background:
-                        paymentMode === "credit"
+                        mode === "credit"
                           ? COLORS.green
                           : "rgb(var(--c-card))",
                       color:
-                        paymentMode === "credit" ? "white" : COLORS.night,
+                        mode === "credit" ? "white" : COLORS.night,
                       borderColor:
-                        paymentMode === "credit"
+                        mode === "credit"
                           ? COLORS.green
                           : COLORS.sandLine,
                     }}
@@ -346,7 +365,7 @@ export default function ReservationModal({
                 </div>
               )}
 
-              {paymentMode === "flat" && (
+              {mode === "flat" && (
                 <>
                   <label className="text-xs font-semibold text-secondary block mb-1.5">
                     {t("Njia ya Malipo", "Payment Method")}
@@ -402,26 +421,12 @@ export default function ReservationModal({
                   )}
 
                   {isBankMethod(method) && (
-                    <div className="mb-3">
-                      <label className="text-xs font-semibold text-secondary block mb-1">
-                        {t("Namba ya Kadi", "Card Number")}
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={cardNumber}
-                        onChange={(e) =>
-                          setCardNumber(cleanCardInput(e.target.value))
-                        }
-                        placeholder="4000 1234 5678 9010"
-                        style={{
-                          background: COLORS.sand,
-                          borderColor: COLORS.sandLine,
-                          color: COLORS.night,
-                        }}
-                        className="w-full rounded-lg border px-3 py-2 text-sm outline-none text-center font-mono"
-                      />
-                    </div>
+                    <p className="text-xs text-secondary text-center mb-3">
+                      {t(
+                        "Utaelekezwa kwenye ukurasa salama wa malipo kukamilisha malipo ya kadi.",
+                        "You'll be redirected to a secure payment page to complete the card payment."
+                      )}
+                    </p>
                   )}
                 </>
               )}
@@ -463,7 +468,7 @@ export default function ReservationModal({
               </span>
             ) : isFeeDisabled ? (
               t("Weka Reservation Bure", "Place Free Reservation")
-            ) : paymentMode === "credit" ? (
+            ) : mode === "credit" ? (
               t("Tumia Credit", "Use Credit")
             ) : (
               t(`Lipa ${formatTZS(fee)}`, `Pay ${formatTZS(fee)}`)

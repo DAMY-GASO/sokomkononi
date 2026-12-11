@@ -57,7 +57,8 @@ const API_TO_FRONTEND_DEAL_STATUS = {
   REJECTED: "declined",
   RESERVED: "reserved",
   RESERVATION_PAID: "reserved",
-  RESERVATION_PENDING: "reserved",
+  // FIX: malipo ya reservation bado hayajathibitishwa => mnunuzi bado yuko "accepted".
+  RESERVATION_PENDING: "accepted",
   RESERVATION_CONFIRMED: "reserved",
   INSPECTION: "inspecting",
   INSPECTING: "inspecting",
@@ -381,6 +382,12 @@ function normalizeMessage(raw, currentUserId, roomBuyerId, roomSellerId) {
 // DEDUPE MESSAGES — FIX: ondoa duplicate kwa ID na kwa
 // senderId + text + at (rounded to nearest second)
 // ============================================================
+// FIX: ofa na ujumbe vinatoka kwenye majedwali tofauti na vinaweza kuwa na id
+// sawa. Tumia key ya pamoja ili ofa isifutwe kama "duplicate" ya ujumbe.
+export function msgKey(m) {
+  return `${m?.offerAmount ? "offer" : "msg"}:${m?.id}`;
+}
+
 function dedupeMessages(messages) {
   if (!Array.isArray(messages)) return [];
   const seenIds = new Set();
@@ -388,7 +395,7 @@ function dedupeMessages(messages) {
   const result = [];
   for (const m of messages) {
     if (!m) continue;
-    const idKey = String(m.id);
+    const idKey = msgKey(m);
     if (seenIds.has(idKey)) continue;
     seenIds.add(idKey);
 
@@ -679,8 +686,8 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
       if (newMsgs.length >= oldMsgs.length) return d;
 
       // ── FIX: unganisha, rekebisha sender, kisha dedupe ──
-      const ids = new Set(newMsgs.map((m) => String(m.id)));
-      const extra = oldMsgs.filter((m) => !ids.has(String(m.id)));
+      const ids = new Set(newMsgs.map((m) => msgKey(m)));
+      const extra = oldMsgs.filter((m) => !ids.has(msgKey(m)));
 
       const fixedExtra = extra.map((m) => {
         const sid = m.sender_id ?? m.senderId ?? null;
@@ -728,6 +735,15 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
 export function resetDealsUserCache() {
   _dealsUserId = null;
   _inflight_hydrateDealsFromApi = null;
+  // FIX: usiache deals/ujumbe vya mtumiaji aliyetoka kwenye localStorage.
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(STORAGE_KEY);
+      window.dispatchEvent(new Event(UPDATE_EVENT));
+    }
+  } catch {
+    /* noop */
+  }
 }
 
 let _inflight_hydrateDealsFromApi = null;
@@ -930,7 +946,9 @@ export async function getOrCreateDealAsync({
 
     if (initialMessage) {
       try {
-        await dealsApi.sendDealMessage(deal.id, { text: initialMessage });
+        await dealsApi.sendDealMessage(deal.dealRoomId || deal.id, {
+          text: initialMessage,
+        });
       } catch (msgErr) {
         console.warn("[dealsStore] initial message failed:", msgErr);
         return {

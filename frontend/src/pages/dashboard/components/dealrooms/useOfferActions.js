@@ -79,13 +79,30 @@ export function useOfferActions({ deals, lang, updateDeal, user }) {
         ),
       }));
       try {
-        try {
-          await dealsApi.declineOffer(roomId, lastOffer.id);
-        } catch (declineErr) {
-          if (declineErr?.status !== 404 && declineErr?.status !== 501) {
-            throw declineErr;
-          }
+        await dealsApi.declineOffer(roomId, lastOffer.id);
+      } catch (declineErr) {
+        if (declineErr?.status !== 404 && declineErr?.status !== 501) {
+          // FIX: awali kosa lilimezwa na UI ilibaki "declined" bila seva kujua.
+          updateDeal(id, (prev) => ({
+            ...prev,
+            currentOffer: deal.currentOffer ?? 0,
+            messages: (prev.messages || []).map((m) =>
+              String(m.id) === String(lastOffer.id)
+                ? { ...m, status: lastOffer.status ?? null }
+                : m,
+            ),
+          }));
+          alert(
+            declineErr?.message ||
+              (lang === "sw"
+                ? "Imeshindwa kukataa ofa."
+                : "Failed to decline offer."),
+          );
+          return;
         }
+      }
+      // Ujumbe wa maandishi unabaki hadi backend itoe SYSTEM event ya kukataliwa.
+      try {
         await dealsApi.sendDealMessage(roomId, {
           text:
             lang === "sw"

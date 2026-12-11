@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 // Kipima muda kinachohesabu hadi tarehe ya mwisho (ISO). ms <= 0 => muda umeisha.
-export function useCountdown(iso) {
+export function useCountdown(iso, lang = "sw") {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -13,7 +13,7 @@ export function useCountdown(iso) {
 
   const target = iso ? new Date(iso).getTime() : NaN;
   const ms = Number.isNaN(target) ? null : target - now;
-  return { ms, label: formatRemaining(ms, "sw") };
+  return { ms, label: formatRemaining(ms, lang) };
 }
 
 export function formatRemaining(ms, lang = "sw") {

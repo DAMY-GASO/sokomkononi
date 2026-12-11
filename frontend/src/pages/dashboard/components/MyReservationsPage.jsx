@@ -1,20 +1,12 @@
 // ============================================================
-// MyReservationsPage.jsx — FINAL (B.6) — Imethibitishwa kwa backend
+// MyReservationsPage.jsx
 //
-// Marekebisho:
-//  Polling kila sekunde 60 (usePollingRefresh)
-//  Timestamp "Imesasishwa" + Refresh button
-//  Banner ya "inaisha hivi karibuni" (< saa 1 / < saa 24)
-//  Disclaimer wazi ya "non-refundable" kwenye kila active
-//  Onyesha transaction_id (#) kwa support/refund requests
-//  Fix: onOpenDeal inatumia deal_room_id kutoka serializer
-//  History: onyesha zote (hakuna limit ya siku 30)
-//  Thibitisha: transaction_id ipo kwenye MyReservationSerializer
-//  Thibitisha: endpoint /transactions/reservations/ ipo
-//  Fix: useCountdown inaitwa bila masharti (Rules of Hooks)
-//  Fix: 'now' imara (useMemo) — active/past hazihesabiwi upya kila render
-//  Fix: polling haifichi orodha (loading ni ya mara ya kwanza tu)
-//  Fix: 403 → ujumbe wa kirafiki + polling inasimama hadi mtumiaji abonyeze Sasisha
+// Marekebisho (B3 + free mode):
+//  - RESERVATION_STATUS ina reserved_active/reserved_paid (import kutoka
+//    dealStatus.js) — si map ya ndani.
+//  - Free mode: deposit_amount=0 inaonyesha "Bure" (tayari ipo).
+//  - Kichwa, disclaimer, na confirm zinaficha maneno ya ada kwa free.
+//  - Transaction ID inaonyeshwa kwa support/refund.
 // ============================================================
 import React, { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
@@ -29,51 +21,9 @@ import { useLanguage } from "../../../context/LanguageContext.jsx";
 import { useAuth } from "../../../config/authStore.js";
 import { api } from "../../../api/client.js";
 import { usePollingRefresh } from "../hooks/usePollingRefresh.js";
+import { RESERVATION_STATUS } from "../shared/dealStatus.js";
 
 const POLL_INTERVAL_MS = 60_000;
-
-// ============================================================
-// RAMANI YA STATUS
-// Backend inarudisha lowercase (kutoka MyReservationSerializer.get_status)
-// ============================================================
-const RESERVATION_STATUS = {
-  pending_payment: {
-    label: { sw: "Inasubiri Malipo", en: "Awaiting Payment" },
-    color: COLORS.flame, bg: "rgba(253,135,6,0.12)",
-  },
-  active: {
-    label: { sw: "Inatumika", en: "Active" },
-    color: COLORS.green, bg: "rgba(47,109,79,0.12)",
-  },
-  reserved: {
-    label: { sw: "Kipindi cha Ukaguzi", en: "Inspection Period" },
-    color: COLORS.night, bg: "rgba(1,25,87,0.08)",
-  },
-  awaiting_final_payment: {
-    label: { sw: "Tayari kwa Malipo ya Mwisho", en: "Ready for Final Payment" },
-    color: COLORS.royal, bg: "rgba(0,98,253,0.12)",
-  },
-  payment_proof_submitted: {
-    label: { sw: "Uthibitisho Umetumwa", en: "Proof Submitted" },
-    color: COLORS.goldText, bg: "rgba(254,164,6,0.16)",
-  },
-  completed: {
-    label: { sw: "Imekamilika", en: "Completed" },
-    color: COLORS.green, bg: "rgba(47,109,79,0.16)",
-  },
-  expired: {
-    label: { sw: "Imeisha Muda", en: "Expired" },
-    color: COLORS.rust, bg: "rgba(193,80,46,0.12)",
-  },
-  cancelled: {
-    label: { sw: "Imeghairiwa", en: "Cancelled" },
-    color: COLORS.night, bg: "rgba(1,25,87,0.08)",
-  },
-  disputed: {
-    label: { sw: "Mgogoro — Chini ya Ukaguzi", en: "Dispute — Under Review" },
-    color: COLORS.rust, bg: "rgba(193,80,46,0.16)",
-  },
-};
 
 const ACTIVE_STATUSES = [
   "pending_payment",
@@ -81,6 +31,8 @@ const ACTIVE_STATUSES = [
   "reserved",
   "awaiting_final_payment",
   "payment_proof_submitted",
+  "reserved_active",
+  "reserved_paid",
 ];
 
 // ============================================================
@@ -195,12 +147,14 @@ function ReservationCard({ reservation, lang, onOpenDeal, onRefresh }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState("");
 
-  const status = RESERVATION_STATUS[reservation.status] || RESERVATION_STATUS.pending_payment;
+  const status =
+    RESERVATION_STATUS[reservation.status] || RESERVATION_STATUS.pending_payment;
   const isActive = ACTIVE_STATUSES.includes(reservation.status);
-  // Hook lazima iitwe kila mara; tunapitisha null kama si active
   const cd = useCountdown(isActive ? reservation.expires_at : null, lang);
 
-  // MyReservationSerializer inarudisha fields hizi moja kwa moja
+  // FIX (B4 + free mode): free = deposit_amount == 0
+  const isFree = Number(reservation.deposit_amount || 0) === 0;
+
   const listingTitle = reservation.listing_title || t("Mali", "Property");
   const listingLocation = reservation.listing_location || "";
   const listingId = reservation.listing_id || null;
@@ -245,13 +199,10 @@ function ReservationCard({ reservation, lang, onOpenDeal, onRefresh }) {
     }
     setBusy("extend");
     try {
-      // Backend: POST /transactions/{id}/extend-reservation/
-      //    Body: { additional_hours: N }
       const res = await api.post(`/transactions/${transactionId}/extend-reservation/`, {
         additional_hours: hours,
       });
 
-      // Kama backend inarudisha fimipay → inahitaji malipo
       if (res?.fimipay) {
         alert(
           t(
@@ -277,16 +228,20 @@ function ReservationCard({ reservation, lang, onOpenDeal, onRefresh }) {
   const handleCancel = async () => {
     setError("");
     if (!reservation.id || !transactionId) return;
-    const confirmed = confirm(
-      t(
-        "Una uhakika unataka kuondoa reservation hii? Reservation Fee HAITAREJESHWA.",
-        "Are you sure you want to remove this reservation? The Reservation Fee is NON-REFUNDABLE."
-      )
-    );
+    // FIX: free mode — hakuna ada ya kupoteza.
+    const confirmMsg = isFree
+      ? t(
+          "Una uhakika unataka kuondoa reservation hii?",
+          "Are you sure you want to remove this reservation?"
+        )
+      : t(
+          "Una uhakika unataka kuondoa reservation hii? Reservation Fee HAITAREJESHWA.",
+          "Are you sure you want to remove this reservation? The Reservation Fee is NON-REFUNDABLE."
+        );
+    const confirmed = confirm(confirmMsg);
     if (!confirmed) return;
     setBusy("cancel");
     try {
-      // Backend: POST /transactions/{id}/remove-reservation/
       await api.post(`/transactions/${transactionId}/remove-reservation/`, {});
       alert(t("Reservation imeondolewa.", "Reservation removed."));
       onRefresh?.();
@@ -367,9 +322,7 @@ function ReservationCard({ reservation, lang, onOpenDeal, onRefresh }) {
             {t("Ada ya Reservation", "Reservation Fee")}
           </p>
           <p className="text-sm font-semibold text-primary">
-            {reservation.deposit_amount && Number(reservation.deposit_amount) > 0
-              ? formatTZS(Number(reservation.deposit_amount))
-              : t("Bure", "Free")}
+            {isFree ? t("Bure", "Free") : formatTZS(Number(reservation.deposit_amount))}
           </p>
         </div>
         <div>
@@ -390,15 +343,14 @@ function ReservationCard({ reservation, lang, onOpenDeal, onRefresh }) {
         </div>
       </div>
 
-      {/* Transaction ID kwa support/refund */}
       {transactionId && (
         <p className="mt-2 text-xs text-muted font-mono">
           {t("Kumbukumbu", "Reference")}: #{transactionId}
         </p>
       )}
 
-      {/* Disclaimer kwa active reservations */}
-      {isActive && (
+      {/* FIX: disclaimer inaonyeshwa tu kama ada ililipwa (si free) */}
+      {isActive && !isFree && (
         <div
           className="mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-xs leading-relaxed"
           style={{ background: "rgba(1,25,87,0.04)", color: COLORS.night }}
@@ -480,9 +432,7 @@ export default function MyReservationsPage() {
   const [forbidden, setForbidden] = useState(false);
   const hasLoadedRef = useRef(false);
 
-  // Backend: TransactionViewSet.reservations() → GET /transactions/reservations/
   const fetchReservations = useCallback(async () => {
-    // Onyesha loader mara ya kwanza tu — polling isifiche orodha kila dakika
     if (!hasLoadedRef.current) setLoading(true);
     setError("");
     try {
@@ -513,13 +463,11 @@ export default function MyReservationsPage() {
     }
   }, [lang]);
 
-  // Polling kila sekunde 60
   const { refresh, isRefreshing, lastRefreshedAt } = usePollingRefresh(
     fetchReservations,
     { intervalMs: POLL_INTERVAL_MS, enabled: Boolean(user?.id) && !forbidden }
   );
 
-  // Mtumiaji akibonyeza Sasisha baada ya 403, ruhusu jaribio jipya
   const handleRefresh = () => {
     setForbidden(false);
     refresh();
@@ -530,9 +478,6 @@ export default function MyReservationsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  // 'now' inasasishwa tu orodha inapobadilika (polling kila sekunde 60)
-  // vinginevyo useMemo za active/past zingehesabiwa upya kila render.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const now = useMemo(() => new Date(), [reservations]);
   const active = useMemo(
     () =>
@@ -553,9 +498,13 @@ export default function MyReservationsPage() {
     [reservations, now]
   );
 
-  // History — onyesha zote (hakuna limit ya siku 30)
   const [showAllPast, setShowAllPast] = useState(false);
   const pastToShow = showAllPast ? past : past.slice(0, 20);
+
+  // FIX: kama kuna free reservations, onyesha "Bure" kwenye empty state.
+  const hasFree = reservations.some(
+    (r) => Number(r.deposit_amount || 0) === 0
+  );
 
   return (
     <div style={{ background: COLORS.sand, minHeight: "100%" }} className="w-full p-4 sm:p-6">
@@ -567,14 +516,19 @@ export default function MyReservationsPage() {
               <CalendarCheck size={22} color={COLORS.gold} />
               {t("Mali Nilizoshikilia", "My Reservations")}
             </h1>
+            {/* FIX: maandishi yasidai ada kama kuna free reservations */}
             <p className="text-sm text-secondary mt-2 max-w-xl">
-              {t(
-                "Mali ulizolipia ada ya kushikilia. Muda wa ukaguzi na hatua zinazofuata zinaonekana hapa.",
-                "Properties you've paid a Reservation Fee for. Inspection time and next steps show here."
-              )}
+              {hasFree
+                ? t(
+                    "Mali ulizoshikilia. Muda wa ukaguzi na hatua zinazofuata zinaonekana hapa.",
+                    "Properties you've reserved. Inspection time and next steps show here."
+                  )
+                : t(
+                    "Mali ulizolipia ada ya kushikilia. Muda wa ukaguzi na hatua zinazofuata zinaonekana hapa.",
+                    "Properties you've paid a Reservation Fee for. Inspection time and next steps show here."
+                  )}
             </p>
 
-            {/* Polling strip */}
             <div className="mt-2 flex items-center gap-2">
               <span className="text-xs text-muted">
                 {t("Imesasishwa", "Updated")} {timeAgoShort(lastRefreshedAt, lang)}
@@ -592,7 +546,6 @@ export default function MyReservationsPage() {
           </div>
         </div>
 
-        {/* Error */}
         {error && (
           <div
             style={{ background: "rgba(193,80,46,0.1)", color: COLORS.rust }}
@@ -603,7 +556,6 @@ export default function MyReservationsPage() {
           </div>
         )}
 
-        {/* Loading */}
         {loading && reservations.length === 0 && (
           <div className="flex flex-col items-center justify-center py-16 gap-3">
             <Loader2 size={28} className="animate-spin" color={COLORS.gold} />
@@ -613,7 +565,6 @@ export default function MyReservationsPage() {
           </div>
         )}
 
-        {/* Active */}
         {!loading && active.length > 0 && (
           <section className="mb-6">
             <h2 className="text-sm font-semibold text-primary mb-3 flex items-center gap-2">
@@ -637,7 +588,6 @@ export default function MyReservationsPage() {
           </section>
         )}
 
-        {/* History */}
         {!loading && past.length > 0 && (
           <section>
             <h2 className="text-sm font-semibold text-primary mb-3 flex items-center gap-2">
@@ -676,7 +626,6 @@ export default function MyReservationsPage() {
           </section>
         )}
 
-        {/* Empty */}
         {!loading && reservations.length === 0 && !error && (
           <div
             style={{ borderColor: COLORS.sandLine, background: "rgb(var(--c-card))" }}
@@ -688,8 +637,8 @@ export default function MyReservationsPage() {
             </p>
             <p className="text-xs text-muted max-w-sm mx-auto mb-4">
               {t(
-                "Ukiingia kwenye Deal Room na ukalipia Reservation Fee, mali itaonekana hapa.",
-                "Once you enter a Deal Room and pay the Reservation Fee, the property will appear here."
+                "Ukiingia kwenye Deal Room na ukashikilia mali, itaonekana hapa.",
+                "Once you enter a Deal Room and reserve the property, it will appear here."
               )}
             </p>
             <Link

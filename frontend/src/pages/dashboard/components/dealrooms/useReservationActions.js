@@ -19,15 +19,10 @@ import {
 import { dealsApi } from "../../../../api/deals.js";
 import { callApiOrFallback } from "./apiHelpers.js";
 import { isBankMethod, isMobileMoneyMethod } from "./paymentInputHelpers.js";
+import { RESERVABLE_STATUSES } from "./dealStatus.js";
+import { hydrateReservationFromApi } from "../../../../config/feePolicy.js";
 
-// Hali ambazo reservation inaruhusiwa
-const RESERVABLE_STATUSES = [
-  "accepted",
-  "reserved",
-  "awaiting_final_payment",
-  "payment_proof_submitted",
-  "completed",
-];
+// RESERVABLE_STATUSES sasa inatoka dealStatus.js (chanzo kimoja).
 
 export function useReservationActions({
   deals,
@@ -160,119 +155,100 @@ export function useReservationActions({
       return { ok: false };
     }
 
-    // ── Credits path ──
-    if (method === "credits") {
-      try {
-        const payRes = await callApiOrFallback(() =>
-          payReservationAsync(txId, { paymentReference: "credits" }),
-        );
-        if (!payRes.offline && !payRes.ok) {
-          alert(
-            payRes.error?.message ||
-              t("Imeshindwa kutumia credit.", "Failed to use credit."),
-          );
-          return { ok: false };
-        }
-        const expiresAt =
-          payRes.transaction?.reservationExpiresAt ||
-          new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
-        finalizeLocalReservation(id, deal, {
-          hours,
-          fee: 0,
-          method: "credits",
-          expiresAt,
-        });
-        return { ok: true };
-      } catch (err) {
-        alert(
-          err?.message || t("Imeshindwa kutumia credit.", "Failed to use credit."),
-        );
-        return { ok: false };
-      }
-    }
+    // ── FIX: ANZA KILA MARA na createReservation ──
+    // Seva ndiyo inaamua kama malipo yanahitajika. Ada ikiwa 0 (free mode),
+    // seva inaiwasha papo hapo (PAID): hakuna credit wala malipo yanayotumika.
+    // Awali njia ya credits iliruka hatua hii (haikutuma `hours`) na offline
+    // (404/501) ilichukuliwa kama mafanikio.
+    const errMsg = (res, fallback) =>
+      res.error?.data?.detail ||
+      res.error?.data?.error?.message ||
+      res.error?.message ||
+      fallback;
+    const failed = (res, fallback) => {
+      if (res.ok) return false;
+      alert(
+        res.offline
+          ? t(
+              "Backend haipatikani. Jaribu tena baadaye.",
+              "Backend unavailable. Try again later.",
+            )
+          : errMsg(res, fallback),
+      );
+      return true;
+    };
+    const expiryOf = (tx) =>
+      tx?.reservationExpiresAt ||
+      new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
 
-    // ── Free mode / paid path ──
     const reserveRes = await callApiOrFallback(() =>
       createReservationAsync(txId, hours),
     );
+    if (
+      failed(
+        reserveRes,
+        t(
+          "Imeshindwa kuweka reservation. Jaribu tena.",
+          "Failed to create reservation. Please try again.",
+        ),
+      )
+    ) {
+      console.error("[reserve] createReservation failed:", reserveRes.error);
+      return { ok: false };
+    }
 
-    if (reserveRes.offline) {
+    // 1) FREE kwa seva: imewaka tayari — usitumie credit wala kulipa.
+    if (reserveRes.transaction?.status === TX_STATUS.RESERVED_PAID) {
+      finalizeLocalReservation(id, deal, {
+        hours,
+        fee: 0,
+        method: "free",
+        expiresAt: expiryOf(reserveRes.transaction),
+      });
+      return { ok: true };
+    }
+
+    // 2) CREDITS
+    if (method === "credits") {
+      const payRes = await callApiOrFallback(() =>
+        payReservationAsync(txId, { paymentReference: "credits" }),
+      );
+      if (
+        failed(
+          payRes,
+          t("Imeshindwa kutumia credit.", "Failed to use credit."),
+        )
+      ) {
+        return { ok: false };
+      }
+      finalizeLocalReservation(id, deal, {
+        hours,
+        fee: 0,
+        method: "credits",
+        expiresAt: expiryOf(payRes.transaction),
+      });
+      return { ok: true };
+    }
+
+    // 3) Client iliamini ni bure lakini seva haikuiwasha: settings zimepitwa.
+    // Bure = seva inaiwasha yenyewe (hatua 1). HATUPIGI `reservation/pay`
+    // na "free" — mtumiaji asilazimishwe, na hakuna kitu cha kulipa.
+    if (method === "free" || fee === 0) {
+      try {
+        await hydrateReservationFromApi.forceRefresh?.();
+      } catch {
+        /* noop */
+      }
       alert(
         t(
-          "Backend haipatikani. Jaribu tena baadaye.",
-          "Backend unavailable. Try again later.",
+          "Mipangilio ya reservation imebadilika: sasa kuna ada. Fungua tena dirisha la reserve kuona ada na njia za malipo.",
+          "Reservation settings changed: a fee now applies. Reopen the reserve window to see the fee and payment methods.",
         ),
       );
       return { ok: false };
     }
 
-    if (!reserveRes.ok) {
-      const msg =
-        reserveRes.error?.data?.detail ||
-        reserveRes.error?.data?.error?.message ||
-        reserveRes.error?.response?.data?.detail ||
-        reserveRes.error?.message ||
-        t(
-          "Imeshindwa kuweka reservation. Jaribu tena.",
-          "Failed to create reservation. Please try again.",
-        );
-      console.error("[reserve] createReservation failed:", reserveRes.error);
-      alert(msg);
-      return { ok: false };
-    }
-
-    const activatedStatus = reserveRes.transaction?.status;
-    if (activatedStatus === TX_STATUS.RESERVED_PAID) {
-      const expiresAt =
-        reserveRes.transaction.reservationExpiresAt ||
-        new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
-      finalizeLocalReservation(id, deal, {
-        hours,
-        fee: 0,
-        method: "free",
-        expiresAt,
-      });
-      return { ok: true };
-    }
-
-    // ── Free mode fallback: kama method ni "free", jaribu payReservation ──
-    if (method === "free" || fee === 0) {
-      try {
-        const payFreeRes = await callApiOrFallback(() =>
-          payReservationAsync(txId, { paymentReference: "free" }),
-        );
-        if (!payFreeRes.offline && !payFreeRes.ok) {
-          const msg =
-            payFreeRes.error?.data?.detail ||
-            payFreeRes.error?.data?.error?.message ||
-            payFreeRes.error?.message ||
-            t(
-              "Imeshindwa kukamilisha reservation bure.",
-              "Failed to complete free reservation.",
-            );
-          alert(msg);
-          return { ok: false };
-        }
-        const activatedFree =
-          payFreeRes.transaction?.status === TX_STATUS.RESERVED_PAID;
-        if (activatedFree || payFreeRes.ok) {
-          const expiresAt =
-            payFreeRes.transaction?.reservationExpiresAt ||
-            new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
-          finalizeLocalReservation(id, deal, {
-            hours,
-            fee: 0,
-            method: "free",
-            expiresAt,
-          });
-          return { ok: true };
-        }
-      } catch (err) {
-        console.warn("[reserve] free fallback failed:", err);
-      }
-    }
-
-    // ── Paid mode (mobile/bank) ──
+    // 4) PAID (mobile money / benki) — FimiPay
     const isMobile = isMobileMoneyMethod(method);
     const isBank = isBankMethod(method);
     const paymentMethodKey = isBank ? "card" : isMobile ? "mobile" : "";
@@ -284,22 +260,29 @@ export function useReservationActions({
         phone: isMobile ? phone || "" : "",
       }),
     );
-
-    if (!payRes.offline && !payRes.ok) {
-      const msg =
-        payRes.error?.data?.detail ||
-        payRes.error?.data?.error?.message ||
-        payRes.error?.message ||
-        t(
-          "Imeshindwa kulipa reservation.",
-          "Failed to pay reservation.",
-        );
-      alert(msg);
+    if (
+      failed(
+        payRes,
+        t("Imeshindwa kulipa reservation.", "Failed to pay reservation."),
+      )
+    ) {
       return { ok: false };
     }
 
     if (payRes.pending) {
-      updateDeal(id, {
+      const pendingMsg = {
+        id: `m_${Date.now()}`,
+        sender: "me",
+        kind: "USER",
+        isHidden: false,
+        text: t(
+          `Malipo ya Reservation yameanzishwa (${method}). Kumbukumbu: ${payRes.reference}. Tafadhali kamilisha malipo.`,
+          `Reservation payment initiated (${method}). Reference: ${payRes.reference}. Please complete payment.`,
+        ),
+        at: new Date().toISOString(),
+      };
+      updateDeal(id, (prev) => ({
+        ...prev,
         status: "accepted",
         pendingPayment: {
           orderId: payRes.orderId,
@@ -307,28 +290,23 @@ export function useReservationActions({
           checkoutUrl: payRes.checkoutUrl,
           amount: fee,
           method,
+          startedAt: new Date().toISOString(),
         },
-        messages: [
-          ...deal.messages,
-          {
-            id: `m_${Date.now()}`,
-            sender: "me",
-            kind: "USER",
-            isHidden: false,
-            text: t(
-              `Malipo ya Reservation yameanzishwa (${method}). Kumbukumbu: ${payRes.reference}. Tafadhali kamilisha malipo.`,
-              `Reservation payment initiated (${method}). Reference: ${payRes.reference}. Please complete payment.`,
-            ),
-            at: new Date().toISOString(),
-          },
-        ],
-      });
+        messages: [...(prev.messages || []), pendingMsg],
+      }));
 
       if (payRes.checkoutUrl) {
+        // FIX: popup blocker ikizuia (window.open baada ya await), fungua
+        // checkout kwenye dirisha hili hili badala ya kuacha malipo yakwame.
+        let opened = null;
         try {
-          window.open(payRes.checkoutUrl, "_blank", "noopener,noreferrer");
+          opened = window.open(payRes.checkoutUrl, "_blank", "noopener,noreferrer");
         } catch {
           /* noop */
+        }
+        if (!opened) {
+          window.location.assign(payRes.checkoutUrl);
+          return { ok: false };
         }
       }
 
@@ -338,33 +316,28 @@ export function useReservationActions({
       });
 
       if (pollRes.ok) {
-        const expiresAt = pollRes.transaction.reservationExpiresAt || null;
         finalizeLocalReservation(id, deal, {
           hours,
           fee,
           method,
-          expiresAt,
+          expiresAt: pollRes.transaction.reservationExpiresAt || null,
         });
         return { ok: true };
-      } else {
-        alert(
-          t(
-            "Malipo bado hayajathibitishwa. Angalia 'My Transactions' baadaye.",
-            "Payment is not yet confirmed. Please check 'My Transactions' shortly.",
-          ),
-        );
-        return { ok: false };
       }
+      alert(
+        t(
+          "Malipo bado hayajathibitishwa. Angalia 'My Transactions' baadaye.",
+          "Payment is not yet confirmed. Please check 'My Transactions' shortly.",
+        ),
+      );
+      return { ok: false };
     }
 
-    const expiresAt =
-      payRes.transaction?.reservationExpiresAt ||
-      new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
     finalizeLocalReservation(id, deal, {
       hours,
       fee,
       method,
-      expiresAt,
+      expiresAt: expiryOf(payRes.transaction),
     });
     return { ok: true };
   };

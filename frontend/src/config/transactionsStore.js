@@ -532,11 +532,13 @@ export async function createReservationAsync(id, durationHours = 48) {
 export async function payReservationAsync(id, opts = {}) {
   if (!id) return { ok: false, error: new Error("Transaction id is required") };
   const isCredits = opts.paymentReference === "credits";
+  let previousTx = null;
   if (isCredits) {
     const current = _findTx(id);
     if (!current) {
       return { ok: false, error: new Error("Transaction not found") };
     }
+    previousTx = current;
     _upsertTx({
       ...current,
       status: TX_STATUS.RESERVED_PAID,
@@ -566,6 +568,9 @@ export async function payReservationAsync(id, opts = {}) {
     if (tx) _upsertTx(tx);
     return { ok: true, pending: false, transaction: tx || _findTx(id) };
   } catch (err) {
+    // FIX: credit ikishindwa, rudisha hali ya awali (awali tx ilibaki
+    // "reserved_paid" ndani ya kifaa ingawa seva ilikataa).
+    if (previousTx) _upsertTx(previousTx);
     return { ok: false, error: err };
   }
 }

@@ -130,15 +130,14 @@ export default function DealBanners({ canReserve, deal, freeReserving, handleFre
                 ? "Mali Imehifadhiwa kwa Ajili Yako"
                 : "Property Reserved for You"}
             </p>
-            <p className="text-xs text-secondary mt-0.5">
-              {lang === "sw"
-                ? `Inaisha ${new Date(
-                    deal.reservationExpiresAt || Date.now() + 24 * 3600000
-                  ).toLocaleString("sw-TZ")}`
-                : `Ends ${new Date(
-                    deal.reservationExpiresAt || Date.now() + 24 * 3600000
-                  ).toLocaleString("en-US")}`}
-            </p>
+            {/* FIX: usionyeshe tarehe ya kubuni kama seva haijatoa muda */}
+            {deal.reservationExpiresAt && (
+              <p className="text-xs text-secondary mt-0.5">
+                {lang === "sw"
+                  ? `Inaisha ${new Date(deal.reservationExpiresAt).toLocaleString("sw-TZ")}`
+                  : `Ends ${new Date(deal.reservationExpiresAt).toLocaleString("en-US")}`}
+              </p>
+            )}
           </div>
           <button
             onClick={() => navigate("/dashboard/buyer/reservations")}

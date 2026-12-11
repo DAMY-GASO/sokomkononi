@@ -95,7 +95,8 @@ export function useMessageActions({ deals, lang, sendingRef, updateDeal, user })
         // kwanza), ondoa tempId na uache wa server
         const serverMsgExists =
           serverId != null &&
-          list.some((m) => String(m.id) === String(serverId));
+          // FIX: ofa zina id kutoka jedwali tofauti — usizilinganishe na ujumbe.
+          list.some((m) => !m.offerAmount && String(m.id) === String(serverId));
 
         if (serverMsgExists) {
           return {
