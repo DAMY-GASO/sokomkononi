@@ -270,6 +270,16 @@ function normListing(raw, index = 0) {
     paused_by_admin: Boolean(
       raw.paused_by_admin || raw.pausedByAdmin || raw.listing?.paused_by_admin
     ),
+    // Flags za pause kwa kila aina ya promotion (zinatoka backend kwa token ya staff)
+    boost_paused_by_admin: Boolean(
+      raw.boost_paused_by_admin || raw.boostPausedByAdmin
+    ),
+    leading_paused_by_admin: Boolean(
+      raw.leading_paused_by_admin || raw.leadingPausedByAdmin
+    ),
+    banner_paused_by_admin: Boolean(
+      raw.banner_paused_by_admin || raw.bannerPausedByAdmin
+    ),
     admin_note: asString(raw.admin_note),
     active: raw.active !== false && raw.listing?.active !== false,
     promotionType:
@@ -390,6 +400,12 @@ export function getCampaigns() {
 // ============================================================
 // FETCHERS
 // ============================================================
+// Kila tab inasoma flag yake ya pause; paused_by_admin ndiyo inayotumika na kadi.
+const withPaused = (flag) => (l) => ({
+  ...l,
+  paused_by_admin: Boolean(l.paused_by_admin || l[flag]),
+});
+
 async function _fetchBoosted() {
   const candidates = [
     "/listings/?is_boosted=true&page_size=100&ordering=-created_at",
@@ -404,7 +420,9 @@ async function _fetchBoosted() {
         const filtered = normListingList(list, null, { excludeTest: true }).filter(
           (l) => l.isBoosted || l.boostedUntil
         );
-        if (filtered.length > 0) return filtered;
+        if (filtered.length > 0) {
+          return filtered.map(withPaused("boost_paused_by_admin"));
+        }
       }
     } catch {
       // jaribu inayofuata
@@ -452,7 +470,10 @@ async function _fetchLeading() {
     }
 
     // Normalize kwa promotionsStore format
-    return leading.map((l, i) => normListing(l, i)).filter(Boolean);
+    return leading
+      .map((l, i) => normListing(l, i))
+      .filter(Boolean)
+      .map(withPaused("leading_paused_by_admin"));
   } catch (err) {
     if (typeof console !== "undefined") {
       console.error("[Promotions] _fetchLeading error:", err);
@@ -468,6 +489,9 @@ async function _fetchAdvertised() {
     if (banners.length === 0) return [];
 
     const activeBanners = banners.filter((b) => {
+      // Banner iliyofutwa na admin (active=false) haihesabiwi, hata kama
+      // tarehe yake ya kuisha bado haijafika.
+      if (b.active === false) return false;
       const expiresAt =
         b.expiresAt || b.expires_at || b.end_date || b.expiry_date;
       if (!expiresAt) return true;
@@ -490,7 +514,8 @@ async function _fetchAdvertised() {
       .filter((l) => bannerListingIds.has(String(l.id)))
       .map((l, i) => normListing(l, i))
       .filter(Boolean)
-      .filter((l) => !isTestData(l));
+      .filter((l) => !isTestData(l))
+      .map(withPaused("banner_paused_by_admin"));
   } catch {
     return [];
   }

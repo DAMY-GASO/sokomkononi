@@ -514,12 +514,9 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
   const rawBoostedUntil = raw.boosted_until || raw.boostedUntil || null;
   const explicitBoostExpiry = raw.boostExpiresAt || rawBoostedUntil;
   const boostedUntil = futureDateOrNull(rawBoostedUntil);
-  const boostExpiresAt = explicitBoostExpiry
-    ? futureDateOrNull(explicitBoostExpiry)
-    : raw.is_boosted
-      ? new Date(Date.now() + 86400000).toISOString()
-      : null;
-  const boostExpired = Boolean(explicitBoostExpiry) && !boostExpiresAt;
+  // Tarehe ya boost inatoka backend (boosted_until) pekee. Hakuna tarehe
+  // ya kubuni (saa 24): bila tarehe ya baadaye, listing si boosted.
+  const boostExpiresAt = futureDateOrNull(explicitBoostExpiry);
   const leadingExpiresAt = futureDateOrNull(
     raw.leading_expires_at || raw.leadingExpiresAt
   );
@@ -560,7 +557,7 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     inquiries: Number(raw.inquiries) || 0,
     verified: Boolean(raw.verified ?? raw.is_verified),
     isFeatured: Boolean(raw.is_featured),
-    isBoosted: Boolean(raw.is_boosted) && !boostExpired,
+    isBoosted: Boolean(raw.is_boosted) && Boolean(boostExpiresAt),
     boostedUntil,
     boostExpiresAt,
     boostStartedAt:
