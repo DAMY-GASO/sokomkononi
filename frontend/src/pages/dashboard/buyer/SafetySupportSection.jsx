@@ -21,7 +21,6 @@ import {
   TICKET_PRIORITIES,
   TICKET_STATUSES,
 } from "../../../config/ticketsStore.js";
-import SlaCountdown from "../components/SlaCountdown.jsx";
 
 // ============================================================
 // Icon halisi ya WhatsApp (SVG, 24x24) — lucide haina brand icons
@@ -270,13 +269,6 @@ function MyTicketCard({ ticket, lang, defaultExpanded = false, onRefresh }) {
                   </span>
                 </>
               )}
-              {/* SLA Countdown */}
-              <SlaCountdown
-                deadline={ticket.slaDeadline}
-                status={ticket.status}
-                overdue={ticket.slaOverdue}
-                lang={lang}
-              />
             </div>
           </div>
 
