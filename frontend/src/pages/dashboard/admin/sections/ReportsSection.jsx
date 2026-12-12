@@ -445,7 +445,7 @@ export default function ReportsSection() {
   const listingsDonut = useMemo(() => {
     const labels = {
       live: t("Hai", "Live"), reserved: t("Imehifadhiwa", "Reserved"), sold: t("Imeuzwa", "Sold"),
-      pending_payment: t("Rasimu (Haijawasilishwa)", "Drafts (Not submitted)"), approved_pending_payment: t("Inasubiri Malipo", "Awaiting Pay"),
+      pending_payment: t("Inasubiri Malipo", "Awaiting Payment"), approved_pending_payment: t("Imeidhinishwa (Inasubiri Malipo)", "Approved (Awaiting Payment)"),
       pending_approval: t("Inasubiri Admin", "Pending Review"), paid_pending_approval: t("Imelipwa", "Paid"),
       in_review: t("Inakaguliwa", "In Review"), needs_edit: t("Inahitaji Uhariri", "Needs Edit"),
       draft: t("Rasimu", "Draft"), rejected: t("Imekataliwa", "Rejected"),
@@ -482,6 +482,12 @@ export default function ReportsSection() {
       })
       .filter((d) => d.value > 0);
   }, [listings, apiReports, lang]);
+
+  // Jumla ya mali: tumia API (inalingana na mgawanyo wa donut), vinginevyo store
+  const listingsTotal =
+    apiReports?.source === "api" && Number.isFinite(Number(apiReports.totalListings))
+      ? Number(apiReports.totalListings)
+      : listings.length;
 
   // ── Deals Breakdown (hali 5 tu — zinalingana na DealsSection) ──
   const dealsDonut = useMemo(() => {
@@ -838,13 +844,13 @@ export default function ReportsSection() {
             title={t("Mali kwa Hali", "Listings by Status")}
             icon={Home}
             iconColor={COLORS.green}
-            hint={t(`${listings.length} mali`, `${listings.length} listings`)}
+            hint={t(`${listingsTotal} mali`, `${listingsTotal} listings`)}
           >
             <DonutChart
               data={listingsDonut}
               size={180}
               thickness={26}
-              centerLabel={listings.length.toLocaleString("en-US")}
+              centerLabel={listingsTotal.toLocaleString("en-US")}
               centerSub={t("Mali", "Listings")}
             />
           </ChartCard>
