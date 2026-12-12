@@ -412,7 +412,9 @@ function dedupeMessages(messages) {
       const sid = m.senderId ?? m.sender_id ?? null;
       if (sid != null) {
         const at = new Date(m.at || 0).getTime();
-        const sig = `${sid}|${String(m.text || "")}|${Math.round(at / 1000)}`;
+        // Picha zisizo na maandishi zikitumwa ndani ya sekunde moja
+        // zisihesabiwe kuwa ujumbe mmoja — ingiza imageUrl kwenye sig.
+        const sig = `${sid}|${String(m.text || "")}|${m.imageUrl || ""}|${Math.round(at / 1000)}`;
         if (seenSigs.has(sig)) continue;
         seenSigs.add(sig);
       }

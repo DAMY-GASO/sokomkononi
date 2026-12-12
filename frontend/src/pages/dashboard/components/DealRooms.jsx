@@ -26,6 +26,7 @@ import WebSocketStatusBadge from "./dealrooms/WebSocketStatusBadge.jsx";
 import { dealsApi } from "../../../api/deals.js";
 import {
   fetchDealDetailAsync,
+  hydrateDealsFromApi,
   msgKey,
   updateDeal as updateDealInStore,
   useDeals,
@@ -37,6 +38,7 @@ import {
 import { useAuth } from "../../../config/authStore.js";
 import { useDealHelpers } from "./dealrooms/useDealHelpers.js";
 import { useDealWebSocket } from "./dealrooms/useDealWebSocket.js";
+import { useUserWebSocket } from "./dealrooms/useUserWebSocket.js";
 import { useInspectionActions } from "./dealrooms/useInspectionActions.js";
 import { useLanguage } from "../../../context/LanguageContext.jsx";
 import { useMessageActions } from "./dealrooms/useMessageActions.js";
@@ -213,6 +215,128 @@ export default function DealRooms({
       .catch(() => {});
   }, [selectedDeal?.id, selectedDeal?.messages?.length]);
 
+  // ── Ujumbe/ofa mpya: inatumiwa na WS ya room na WS ya mtumiaji ──
+  const applyIncomingMessageEvent = (dealId, roomId, type, p) => {
+    const normalized = normalizeSender(
+      {
+        id: p.id,
+        text: p.text || "",
+        imageUrl: p.attachment_url || null,
+        offerAmount: p.offer_amount ? parseFloat(p.offer_amount) : null,
+        kind: p.kind || "USER",
+        at: p.created_at,
+        sendStatus: "sent",
+        system_code: p.system_code,
+        system_data: p.system_data,
+        // FIX: getSystemText inasoma systemCode/systemData (camelCase);
+        // awali ujumbe wa SYSTEM kupitia WS ulikuwa tupu hadi refetch.
+        systemCode: p.system_code || null,
+        systemData: p.system_data || {},
+        senderName: p.sender_name || "",
+        status: p.status || null,
+        sender_id: p.sender_id,
+        senderId: p.sender_id,
+      },
+      user?.id,
+    );
+
+    updateDealInStore(dealId, (prev) => {
+      const list = prev.messages || [];
+
+      // Kinga 1: tayari upo? Tumia key ya pamoja (id za ofa na ujumbe
+      // zinaweza kugongana).
+      const isOfferEvent =
+        type === "offer" || type === "offer_update";
+      const newKey = isOfferEvent
+        ? `offer:${normalized.id}`
+        : msgKey(normalized);
+      const existingIdx = list.findIndex((m) => msgKey(m) === newKey);
+      if (existingIdx >= 0) {
+        // FIX: offer_update inabadilisha hali ya ofa iliyopo
+        // (accepted/declined) badala ya kupuuzwa.
+        if (type === "offer_update") {
+          return {
+            ...prev,
+            messages: list.map((m, i) =>
+              i === existingIdx
+                ? {
+                    ...m,
+                    status: normalized.status ?? m.status,
+                    offerAmount: normalized.offerAmount ?? m.offerAmount,
+                  }
+                : m,
+            ),
+          };
+        }
+        return prev;
+      }
+
+      // offer_update bila ofa iliyopo — hakuna cha kusasisha.
+      if (type === "offer_update") return prev;
+
+      // FIX: Kinga 2 — kama kuna ujumbe wa "sending" wenye text sawa
+      // na senderId sawa (WebSocket ilikuja kabla ya updateDeal
+      // kubadilisha tempId → serverId). Badilisha ujumbe wa "sending"
+      // na wa WebSocket badala ya kuongeza duplicate.
+      const duplicateIndex = list.findIndex(
+        (m) =>
+          m.sendStatus === "sending" &&
+          m.senderId != null &&
+          normalized.senderId != null &&
+          String(m.senderId) === String(normalized.senderId) &&
+          String(m.text || "") === String(normalized.text || "") &&
+          Math.abs(
+            new Date(m.at || 0).getTime() -
+              new Date(normalized.at || 0).getTime(),
+          ) < 10000,
+      );
+
+      if (duplicateIndex >= 0) {
+        return {
+          ...prev,
+          messages: list.map((m, i) =>
+            i === duplicateIndex
+              ? { ...normalized, sendStatus: "sent" }
+              : m,
+          ),
+        };
+      }
+
+      return {
+        ...prev,
+        messages: [...list, normalized],
+      };
+    });
+
+    if (
+      normalized.sender !== "me" &&
+      String(roomId) !== String(wsRoomId)
+    ) {
+      setUnreadByRoom((prev) => ({
+        ...prev,
+        [roomId]: (prev[roomId] || 0) + 1,
+      }));
+    }
+
+    if (
+      normalized.sender !== "me" &&
+      notificationPermissionRef.current === "granted" &&
+      String(roomId) !== String(wsRoomId)
+    ) {
+      try {
+        new Notification(p.sender_name || "Ujumbe mpya", {
+          body: p.text?.slice(0, 120) || "Picha",
+          icon: "/logo.webp",
+          tag: `deal-${roomId}`,
+        });
+      } catch (err) {
+        console.warn("[notify] browser notification failed:", err);
+      }
+    }
+  };
+  const applyIncomingRef = useRef(null);
+  applyIncomingRef.current = applyIncomingMessageEvent;
+
   // ── WebSocket incoming ──
   const handleIncomingWs = useCallback(
     (data) => {
@@ -239,122 +363,13 @@ export default function DealRooms({
         data.type === "offer" ||
         data.type === "offer_update"
       ) {
-        const p = data.payload;
-        if (!p) return;
-
-        const normalized = normalizeSender(
-          {
-            id: p.id,
-            text: p.text || "",
-            imageUrl: p.attachment_url || null,
-            offerAmount: p.offer_amount ? parseFloat(p.offer_amount) : null,
-            kind: p.kind || "USER",
-            at: p.created_at,
-            sendStatus: "sent",
-            system_code: p.system_code,
-            system_data: p.system_data,
-            // FIX: getSystemText inasoma systemCode/systemData (camelCase);
-            // awali ujumbe wa SYSTEM kupitia WS ulikuwa tupu hadi refetch.
-            systemCode: p.system_code || null,
-            systemData: p.system_data || {},
-            senderName: p.sender_name || "",
-            status: p.status || null,
-            sender_id: p.sender_id,
-            senderId: p.sender_id,
-          },
-          user?.id,
+        if (!data.payload) return;
+        applyIncomingRef.current?.(
+          dealId,
+          roomId,
+          data.type,
+          data.payload,
         );
-
-        updateDealInStore(dealId, (prev) => {
-          const list = prev.messages || [];
-
-          // Kinga 1: tayari upo? Tumia key ya pamoja (id za ofa na ujumbe
-          // zinaweza kugongana).
-          const isOfferEvent =
-            data.type === "offer" || data.type === "offer_update";
-          const newKey = isOfferEvent
-            ? `offer:${normalized.id}`
-            : msgKey(normalized);
-          const existingIdx = list.findIndex((m) => msgKey(m) === newKey);
-          if (existingIdx >= 0) {
-            // FIX: offer_update inabadilisha hali ya ofa iliyopo
-            // (accepted/declined) badala ya kupuuzwa.
-            if (data.type === "offer_update") {
-              return {
-                ...prev,
-                messages: list.map((m, i) =>
-                  i === existingIdx
-                    ? {
-                        ...m,
-                        status: normalized.status ?? m.status,
-                        offerAmount: normalized.offerAmount ?? m.offerAmount,
-                      }
-                    : m,
-                ),
-              };
-            }
-            return prev;
-          }
-
-          // FIX: Kinga 2 — kama kuna ujumbe wa "sending" wenye text sawa
-          // na senderId sawa (WebSocket ilikuja kabla ya updateDeal
-          // kubadilisha tempId → serverId). Badilisha ujumbe wa "sending"
-          // na wa WebSocket badala ya kuongeza duplicate.
-          const duplicateIndex = list.findIndex(
-            (m) =>
-              m.sendStatus === "sending" &&
-              m.senderId != null &&
-              normalized.senderId != null &&
-              String(m.senderId) === String(normalized.senderId) &&
-              String(m.text || "") === String(normalized.text || "") &&
-              Math.abs(
-                new Date(m.at || 0).getTime() -
-                  new Date(normalized.at || 0).getTime(),
-              ) < 10000,
-          );
-
-          if (duplicateIndex >= 0) {
-            return {
-              ...prev,
-              messages: list.map((m, i) =>
-                i === duplicateIndex
-                  ? { ...normalized, sendStatus: "sent" }
-                  : m,
-              ),
-            };
-          }
-
-          return {
-            ...prev,
-            messages: [...list, normalized],
-          };
-        });
-
-        if (
-          normalized.sender !== "me" &&
-          String(roomId) !== String(wsRoomId)
-        ) {
-          setUnreadByRoom((prev) => ({
-            ...prev,
-            [roomId]: (prev[roomId] || 0) + 1,
-          }));
-        }
-
-        if (
-          normalized.sender !== "me" &&
-          notificationPermissionRef.current === "granted" &&
-          String(roomId) !== String(wsRoomId)
-        ) {
-          try {
-            new Notification(p.sender_name || "Ujumbe mpya", {
-              body: p.text?.slice(0, 120) || "Picha",
-              icon: "/logo.webp",
-              tag: `deal-${roomId}`,
-            });
-          } catch (err) {
-            console.warn("[notify] browser notification failed:", err);
-          }
-        }
         return;
       }
 
@@ -379,6 +394,63 @@ export default function DealRooms({
     roomId: wsRoomId,
     token,
     onIncoming: handleIncomingWs,
+  });
+
+  // ── WebSocket ya mtumiaji: ujumbe/ofa/deal_update za rooms ZOTE ──
+  // Room WS inaunganishwa kwa room iliyochaguliwa pekee; mpokeaji
+  // aliye kwenye room nyingine hapati kitu bila hii.
+  const dealsRef = useRef(deals);
+  dealsRef.current = deals;
+  const lastUnknownRoomFetchRef = useRef(0);
+
+  const handleUserWsEvent = useCallback(
+    (data) => {
+      const p = data?.payload;
+      if (!p || p.room_id == null) return;
+      const roomId = p.room_id;
+      const target = dealsRef.current.find(
+        (d) => String(d.dealRoomId ?? d.id) === String(roomId),
+      );
+
+      if (!target) {
+        // Room ambayo bado haipo kwenye orodha (mpya) — pakia orodha upya.
+        if (
+          ["message", "offer", "deal_update"].includes(data.type) &&
+          Date.now() - lastUnknownRoomFetchRef.current > 5000
+        ) {
+          lastUnknownRoomFetchRef.current = Date.now();
+          hydrateDealsFromApi(user?.id, side, { force: true });
+        }
+        return;
+      }
+
+      if (
+        data.type === "message" ||
+        data.type === "offer" ||
+        data.type === "offer_update"
+      ) {
+        applyIncomingRef.current?.(target.id, roomId, data.type, p);
+        return;
+      }
+
+      if (data.type === "deal_update") {
+        fetchDealDetailAsync(roomId, user?.id)
+          .then((res) => {
+            if (res?.ok && res.deal && sendingRef.current === 0) {
+              updateDealInStore(target.id, (prev) =>
+                mergeServerDeal(prev, res.deal, user?.id),
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [user?.id, side],
+  );
+
+  useUserWebSocket({
+    token: user?.id ? token : null,
+    onIncoming: handleUserWsEvent,
   });
 
   // ── Alama ya "imesomwa" ──
