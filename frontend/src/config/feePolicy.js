@@ -253,6 +253,22 @@ export async function toggleReservationFeeAsync() {
     };
   }
 
+  // Toggle ya seva "inageuza" tu: soma hali ya sasa kwanza, moja kwa moja
+  // kutoka kwenye seva (bila cache).
+  try {
+    const d = await api.get("/reservation-settings/");
+    const fresh = normSettings(Array.isArray(d) ? d[0] : d);
+    if (!fresh || fresh.is_enabled === null) {
+      return { ok: false, error: new Error("Settings hazijapatikana kwenye seva.") };
+    }
+    writeSettings(fresh);
+    if (fresh.is_enabled !== cur.is_enabled) {
+      return { ok: false, error: new Error("Hali ilikuwa imebadilika kwenye seva. Sasa unaona hali mpya; bofya tena kama bado unataka kuibadilisha.") };
+    }
+  } catch (err) {
+    return { ok: false, error: err };
+  }
+
   const newState = !cur.is_enabled;
   writeSettings({ ...cur, is_enabled: newState, loaded: true });
 
@@ -354,6 +370,26 @@ export async function removeReservationTierAsync(id) {
 }
 
 export async function toggleReservationTierAsync(id) {
+  const shown = readTiers().find((t) => String(t.id) === String(id));
+  if (!shown) return { ok: false, error: new Error("Tier not found") };
+
+  // Toggle ya seva "inageuza" tu: soma hali ya sasa kwanza.
+  try {
+    const d = await api.get("/reservation-tiers/");
+    const list = Array.isArray(d) ? d : d?.results || [];
+    const fresh = list.map(normTier).find((t) => t && String(t.id) === String(id));
+    if (!fresh) {
+      writeTiers(readTiers().filter((t) => String(t.id) !== String(id)));
+      return { ok: false, error: new Error("Tier hii haipo tena kwenye seva.") };
+    }
+    writeTiers(readTiers().map((t) => (String(t.id) === String(id) ? fresh : t)));
+    if (fresh.is_active !== shown.is_active) {
+      return { ok: false, error: new Error("Hali ilikuwa imebadilika kwenye seva. Sasa unaona hali mpya; bofya tena kama bado unataka kuibadilisha.") };
+    }
+  } catch (err) {
+    return { ok: false, error: err };
+  }
+
   const cur = readTiers();
   const idx = cur.findIndex((t) => String(t.id) === String(id));
   if (idx === -1) return { ok: false, error: new Error("Tier not found") };
