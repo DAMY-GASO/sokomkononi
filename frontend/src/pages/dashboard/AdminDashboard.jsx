@@ -254,7 +254,7 @@ export default function AdminDashboard() {
   const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { notifications, unreadCount, markRead } = useNotifications("all");
+  const { notifications, unreadCount, markRead } = useNotifications("admin");
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 

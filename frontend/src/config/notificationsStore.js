@@ -15,6 +15,7 @@ import { URL_TO_STATE } from "./dashboardRoutes.js";
 const KEY = "sokomkononi_notifications_v1";
 const DELETED_KEY = "sokomkononi_notifications_deleted_v1";
 const HYDRATED_AT_KEY = "sokomkononi_notifications_at";
+const UNREAD_KEY = "sokomkononi_notifications_unread_v1";
 const EV = "sokomkononi:notifications-updated";
 
 const NOTIFICATIONS_TTL_MS = 60 * 1000; // dakika 1
@@ -233,6 +234,7 @@ function norm(raw) {
     readAt: raw.read_at,
     link: raw.action_url,
     side: raw.side || null,
+    effectiveSide: raw.effective_side || null,
     target: TYPE_TO_TARGET[raw.notification_type] || null,
     meta: {
       related_object_type: raw.related_object_type,
@@ -269,15 +271,14 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
         .filter(Boolean)
         .filter((n) => !deleted.has(String(n.id)));
 
-      const existing = read();
-      const byId = new Map();
-      for (const n of existing) byId.set(String(n.id), n);
-      for (const n of normalized) byId.set(String(n.id), n);
-      const merged = Array.from(byId.values())
-        .filter((n) => !deleted.has(String(n.id)));
+      // Server ndiyo chanzo cha ukweli. Kubadilisha cache kwa orodha ya
+      // server kunazuia arifa zilizosomwa/kufutwa kwingine (simu, kifaa
+      // kingine) kubaki "unread" milele kwenye cache ya local.
+      const merged = normalized;
 
       write(sortNewest(merged));
       writeTimestamp(HYDRATED_AT_KEY);
+      refreshUnreadCounts();
       return { ok: true, count: merged.length };
     } catch (err) {
       if (err?.status === 429 && read().length > 0) {
@@ -290,6 +291,39 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
   })();
 
   return _notificationsHydratePromise;
+}
+
+// ============================================================
+// SERVER UNREAD COUNT (admin bell)
+// ============================================================
+// Orodha ya local ni cache ya arifa 100 za mwisho tu. Badge ya admin
+// inatumia idadi halisi kutoka server (`unread-count/?audience=admin`)
+// ili isitegemee cache.
+let _adminSubs = 0;
+
+function readServerUnread() {
+  if (typeof window === "undefined") return {};
+  try {
+    const p = JSON.parse(window.localStorage.getItem(UNREAD_KEY) || "{}");
+    return p && typeof p === "object" ? p : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function refreshUnreadCounts() {
+  if (typeof window === "undefined" || _adminSubs <= 0) return;
+  try {
+    const res = await notificationsApi.unreadCount({ audience: "admin" });
+    const n = Number(res?.unread_count);
+    if (!Number.isFinite(n)) return;
+    const cur = readServerUnread();
+    if (cur.admin === n) return;
+    window.localStorage.setItem(UNREAD_KEY, JSON.stringify({ ...cur, admin: n }));
+    window.dispatchEvent(new Event(EV));
+  } catch {
+    /* noop */
+  }
 }
 
 // ============================================================
@@ -318,9 +352,12 @@ export async function markNotificationReadAsync(id) {
     await notificationsApi.markRead(id);
     write(
       read().map((n) =>
-        n.id === id ? { ...n, read: true, readAt: new Date().toISOString() } : n
+        String(n.id) === String(id)
+          ? { ...n, read: true, readAt: new Date().toISOString() }
+          : n
       )
     );
+    refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err };
@@ -328,17 +365,25 @@ export async function markNotificationReadAsync(id) {
 }
 
 export async function markAllNotificationsReadAsync(audience) {
+  // "admin" -> za admin tu; "user" -> za user tu (si za admin);
+  // vinginevyo (undefined / "all") -> zote.
+  const target =
+    audience === "admin" ? "admin" : audience === "user" ? "user" : null;
   try {
-    await notificationsApi.markAllRead(
-      audience && audience !== "user" ? { audience } : undefined
-    );
+    await notificationsApi.markAllRead(target ? { audience: target } : undefined);
+    const now = new Date().toISOString();
     write(
-      read().map((n) =>
-        !audience || audience === "user" || n.audience === audience
-          ? { ...n, read: true, readAt: new Date().toISOString() }
-          : n
-      )
+      read().map((n) => {
+        const match =
+          target === "admin"
+            ? n.audience === "admin"
+            : target === "user"
+              ? n.audience !== "admin"
+              : true;
+        return match ? { ...n, read: true, readAt: now } : n;
+      })
     );
+    refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err };
@@ -347,9 +392,10 @@ export async function markAllNotificationsReadAsync(audience) {
 
 export async function removeNotificationAsync(id) {
   markDeleted(id);
-  write(read().filter((n) => n.id !== id));
+  write(read().filter((n) => String(n.id) !== String(id)));
   try {
     await notificationsApi.hardRemove(id);
+    refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err, soft: true };
@@ -377,6 +423,7 @@ export async function clearNotificationsAsync(audience) {
     return n.audience !== target;
   });
   write(remaining);
+  refreshUnreadCounts();
   return { ok: true, soft: serverFailed };
 }
 
@@ -451,20 +498,27 @@ function stopPolling() {
 // ============================================================
 export function useNotifications(audience, enabled = true) {
   const [all, setAll] = useState(() => read());
+  const [serverUnread, setServerUnread] = useState(() => readServerUnread());
 
   useEffect(() => {
     if (!enabled) return undefined;
+    if (audience === "admin") _adminSubs += 1;
     hydrateNotificationsFromApi();
+    refreshUnreadCounts();
     startPolling();
-    const sync = () => setAll(read());
+    const sync = () => {
+      setAll(read());
+      setServerUnread(readServerUnread());
+    };
     window.addEventListener("storage", sync);
     window.addEventListener(EV, sync);
     return () => {
+      if (audience === "admin") _adminSubs = Math.max(0, _adminSubs - 1);
       stopPolling();
       window.removeEventListener("storage", sync);
       window.removeEventListener(EV, sync);
     };
-  }, [enabled]);
+  }, [enabled, audience]);
 
   let notifications;
   if (audience === "admin") {
@@ -477,7 +531,10 @@ export function useNotifications(audience, enabled = true) {
     notifications = sortNewest(all);
   }
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  let unreadCount = notifications.filter((n) => !n.read).length;
+  if (audience === "admin" && typeof serverUnread.admin === "number") {
+    unreadCount = serverUnread.admin;
+  }
 
   return {
     notifications,
@@ -509,6 +566,11 @@ const BUYER_ONLY_TYPES = new Set(["WAITING_LIST_JOINED"]);
 export function resolveNotificationSide(notif) {
   if (!notif) return "both";
 
+  // Backend inarudisha `effective_side` — ndiyo chanzo kimoja cha ukweli.
+  const eff = notif.effectiveSide;
+  if (eff === "buyer" || eff === "seller" || eff === "both") return eff;
+
+  // Fallback kwa data ya zamani (cache isiyo na effective_side)
   if (notif.side === "buyer" || notif.side === "seller") return notif.side;
 
   const rawType = String(notif.rawType || notif.type || "").toUpperCase();

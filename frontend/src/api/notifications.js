@@ -10,12 +10,14 @@ export const notificationsApi = {
   list: (params = {}) => api.get(`/notifications/${toQuery(params)}`),
   detail: (id) => api.get(`/notifications/${id}/`),
   unread: (params = {}) => api.get(`/notifications/unread/${toQuery(params)}`),
-  unreadCount: () => api.get("/notifications/unread-count/"),
+  unreadCount: (params = {}) =>
+    api.get(`/notifications/unread-count/${toQuery(params)}`),
   byPriority: (priority, params = {}) =>
     api.get(`/notifications/priority/${priority}/${toQuery(params)}`),
 
   markRead: (id) => api.post(`/notifications/${id}/read/`, {}),
-  markAllRead: () => api.post("/notifications/read-all/", {}),
+  markAllRead: (params = {}) =>
+    api.post(`/notifications/read-all/${toQuery(params)}`, {}),
 
   // Hard delete (permanent)
   hardRemove: (id) => api.delete(`/notifications/${id}/?hard=true`),
