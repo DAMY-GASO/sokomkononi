@@ -1639,22 +1639,34 @@ export default function ProfilePage() {
 
   const avatarUrl = user.avatar || user.avatarUrl || user.avatar_url || null;
 
-  const verifiedLabel = (() => {
-    if (!user.isVerified) return null;
-    const role = user.currentRole || "neither";
-    if (role === "both") {
-      return lang === "sw"
-        ? "Amethibitishwa (Seller & Buyer)"
-        : "Verified (Seller & Buyer)";
-    }
-    if (role === "seller") {
-      return lang === "sw" ? "Amethibitishwa kama Muuzaji" : "Verified Seller";
-    }
-    if (role === "buyer") {
-      return lang === "sw" ? "Amethibitishwa kama Mnunuzi" : "Verified Buyer";
-    }
-    return lang === "sw" ? "Amethibitishwa" : "Verified";
-  })();
+ const isAdminUser =
+  user.isStaff === true ||
+  user.is_staff === true ||
+  user.isSuperuser === true ||
+  user.is_superuser === true ||
+  user.role === "Admin" ||
+  user.role === "admin";
+
+const verifiedLabel = (() => {
+  if (!user.isVerified) return null;
+  // Admin: beji ya nafasi yao — sio seller/buyer.
+  if (isAdminUser) {
+    return lang === "sw" ? "Admin — Amethibitishwa" : "Admin — Verified";
+  }
+  const role = user.currentRole || "neither";
+  if (role === "both") {
+    return lang === "sw"
+      ? "Amethibitishwa (Seller & Buyer)"
+      : "Verified (Seller & Buyer)";
+  }
+  if (role === "seller") {
+    return lang === "sw" ? "Amethibitishwa kama Muuzaji" : "Verified Seller";
+  }
+  if (role === "buyer") {
+    return lang === "sw" ? "Amethibitishwa kama Mnunuzi" : "Verified Buyer";
+  }
+  return lang === "sw" ? "Amethibitishwa" : "Verified";
+})();
 
   return (
     <div className="min-h-screen bg-page">
