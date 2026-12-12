@@ -11,12 +11,12 @@
 // FIX #10: addFeeConfigAsync HAIWEKI is_active kwenye PATCH (upsert).
 // FIX #11: Bei ya mali (preview) inaonyesha comma — type="text" +
 //            inputMode="numeric" + applyFormattedInput (cursor-safe).
-// Refresh button inatumia forceRefresh() kwa stores zote.
+// Hakuna kitufe cha Sasisha: data inapakiwa ukurasa ukifunguliwa.
 // ============================================================
 import React, { useState, useRef, useEffect } from "react";
 import {
   Home, Clock, Rocket, Search, Smartphone, Plus, AlertTriangle,
-  Pencil, Info, Loader2, RefreshCw, Trash2, TrendingUp, Eye, History,
+  Pencil, Info, Loader2, Trash2, TrendingUp, Eye, History,
 } from "lucide-react";
 import { COLORS, timeAgo } from "../shared/constants.js";
 import { useAuditLogs, AUDIT_ACTIONS } from "../../../../config/auditLogsStore.js";
@@ -618,33 +618,30 @@ export default function RevenueSection() {
   const [flash, setFlash] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState({});
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastSync, setLastSync] = useState(null);
+  // "loading" | "ready" | "error" — usiseme fee haipo kabla seva haijajibu
+  const [feeStatus, setFeeStatus] = useState("loading");
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
   // FIX #1: Hydrate MARA MOJA tu kwenye mount
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        await Promise.allSettled([
-          hydrateListingFeeConfigsFromApi(),
-          hydrateLeadingFeeFromApi(),
-          hydrateLeadingPackagesFromApi(),
-          hydrateAdvertisementFeeFromApi(),
-          hydrateAdvertisementPackagesFromApi(),
-          hydrateSuccessFeeFromApi(),
-          hydrateBoostPackagesFromApi(),
-          hydrateBoostFeeFromApi(),
-        ]);
-        if (!cancelled) setLastSync(new Date());
-      } catch (e) {
-        if (!cancelled) {
-          console.warn("[RevenueSection] initial hydrate failed:", e);
-        }
-      }
-    })();
+    const markFees = (status) => {
+      if (!cancelled) setFeeStatus(status);
+    };
+    hydrateListingFeeConfigsFromApi()
+      .then((res) => markFees(res?.ok === false ? "error" : "ready"))
+      .catch(() => markFees("error"));
+    Promise.allSettled([
+      hydrateReservationFromApi.forceRefresh(),
+      hydrateLeadingFeeFromApi(),
+      hydrateLeadingPackagesFromApi(),
+      hydrateAdvertisementFeeFromApi(),
+      hydrateAdvertisementPackagesFromApi(),
+      hydrateSuccessFeeFromApi(),
+      hydrateBoostPackagesFromApi(),
+      hydrateBoostFeeFromApi(),
+    ]);
     return () => {
       cancelled = true;
     };
@@ -654,45 +651,6 @@ export default function RevenueSection() {
     setError("");
     setFlash({ msg, type });
     setTimeout(() => setFlash(null), 3500);
-  };
-
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    setError("");
-    try {
-      // Refresh inatumia forceRefresh() kwa stores zote
-      // (bypass TTL na race protection kutoka hydrateGuard.js)
-      const results = await Promise.allSettled([
-        hydrateReservationFromApi.forceRefresh(),
-        hydrateListingFeeConfigsFromApi.forceRefresh(),
-        hydrateLeadingFeeFromApi.forceRefresh(),
-        hydrateLeadingPackagesFromApi.forceRefresh(),
-        hydrateAdvertisementFeeFromApi.forceRefresh(),
-        hydrateAdvertisementPackagesFromApi.forceRefresh(),
-        hydrateSuccessFeeFromApi.forceRefresh(),
-        hydrateBoostPackagesFromApi.forceRefresh(),
-        hydrateBoostFeeFromApi.forceRefresh(),
-      ]);
-      const failed = results.filter(
-        (r) => r.status === "rejected" || r.value?.ok === false
-      );
-      setLastSync(new Date());
-      if (failed.length) {
-        showFlash(
-          t(
-            `Imeshindwa kupakia sehemu ${failed.length}`,
-            `Failed to load ${failed.length} section(s)`
-          ),
-          "error"
-        );
-      } else {
-        showFlash(
-          t("Data imesasishwa kutoka backend", "Data refreshed from backend")
-        );
-      }
-    } finally {
-      setRefreshing(false);
-    }
   };
 
   const inflightRef = useRef(new Set());
@@ -1118,30 +1076,6 @@ export default function RevenueSection() {
         )}
       />
 
-      <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
-        <button
-          onClick={handleRefresh}
-          disabled={refreshing}
-          className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border transition-colors disabled:opacity-60"
-          style={{
-            borderColor: "rgb(var(--c-hairline))",
-            color: COLORS.ink,
-            background: "rgb(var(--c-card))",
-          }}
-        >
-          <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
-          {refreshing
-            ? t("Inasasisha...", "Refreshing...")
-            : t("Sasisha", "Refresh")}
-        </button>
-        {lastSync && (
-          <span className="text-xs text-muted">
-            {t("Mwisho", "Last")}:{" "}
-            {lastSync.toLocaleTimeString(lang === "sw" ? "sw-TZ" : "en-US")}
-          </span>
-        )}
-      </div>
-
       {(flash || error) && (
         <div className="flex flex-wrap gap-2 mb-4 justify-center">
           {flash && (
@@ -1177,7 +1111,7 @@ export default function RevenueSection() {
 
       <div className="flex flex-col gap-4">
         {/* Missing fee configs */}
-        {missingFeeCategories.length > 0 && (
+        {feeStatus === "ready" && missingFeeCategories.length > 0 && (
           <div
             className="rounded-xl border-2 p-4 sm:p-5"
             style={{
@@ -1284,6 +1218,20 @@ export default function RevenueSection() {
             </div>
           </div>
           <EditHint lang={lang} accentColor={COLORS.gold} />
+          {feeStatus === "loading" && (
+            <p className="flex items-center justify-center gap-2 text-xs text-muted py-3">
+              <Loader2 size={12} className="animate-spin" />
+              {t("Inapakia ada...", "Loading fees...")}
+            </p>
+          )}
+          {feeStatus === "error" && (
+            <p className="text-xs text-center py-3" style={{ color: COLORS.dangerText }}>
+              {t(
+                "Imeshindwa kupakia ada. Pakia ukurasa upya.",
+                "Failed to load fees. Reload the page."
+              )}
+            </p>
+          )}
           <div className="divide-y divide-hairline">
             {listingFeeConfigs.map((c) => {
               const category = getCategory(c.key);

@@ -202,11 +202,25 @@ export function removeLeadingPackageAsync(id) {
 export function toggleLeadingPackageAsync(id) {
   return tracked(async () => {
     try {
-      const raw = await api.post(`${BASE}${id}/toggle/`, {});
-      const current = read().find((p) => p.id === id);
-      if (!current) {
+      const shown = read().find((p) => p.id === id);
+      if (!shown) {
         return { ok: false, error: new Error("Package not found in cache") };
       }
+
+      // Toggle ya seva "inageuza" tu: soma hali ya sasa kwanza.
+      const d = await api.get(`${BASE}?page_size=200`);
+      const list = Array.isArray(d) ? d : d?.results || [];
+      const current = list.map(norm).find((p) => p && p.id === id);
+      if (!current) {
+        write(read().filter((p) => p.id !== id));
+        return { ok: false, error: new Error("Package hii haipo tena kwenye seva.") };
+      }
+      write(read().map((p) => (p.id === id ? current : p)));
+      if (current.isActive !== shown.isActive) {
+        return { ok: false, error: new Error("Hali ilikuwa imebadilika kwenye seva. Sasa unaona hali mpya; bofya tena kama bado unataka kuibadilisha.") };
+      }
+
+      const raw = await api.post(`${BASE}${id}/toggle/`, {});
       const updated = {
         ...current,
         isActive: raw?.is_active ?? !current.isActive,

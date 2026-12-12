@@ -71,6 +71,13 @@ function writeStatus(status) {
   window.dispatchEvent(new Event(EV));
 }
 
+// 0 ni thamani halali; akiba inatumika tu pale seva isipotuma namba.
+function num(value, fallback) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function norm(raw) {
   if (!raw) return null;
   return {
@@ -79,9 +86,9 @@ function norm(raw) {
     label_en: raw.label_en || "Success Fee",
     desc_sw: raw.desc_sw || "",
     desc_en: raw.desc_en || "",
-    percentage: Number(raw.percentage) || 2.0,
-    min_fee: Number(raw.min_fee) || 5000,
-    max_fee: Number(raw.max_fee) || 500000,
+    percentage: num(raw.percentage, 2.0),
+    min_fee: num(raw.min_fee, 5000),
+    max_fee: num(raw.max_fee, 500000),
     is_enabled: raw.is_enabled !== false,
     updated_at: raw.updated_at || null,
   };
@@ -195,7 +202,20 @@ export async function updateSuccessFeeAsync(patch) {
 }
 
 export async function toggleSuccessFeeAsync() {
-  const cur = read();
+  const shown = read().is_enabled;
+
+  // Toggle ya seva "inageuza" tu: soma hali ya sasa kwanza
+  // (moja kwa moja, bila kushiriki request iliyoanza zamani).
+  const fresh = await _hydrateSuccessCfgImpl();
+  if (!fresh.ok) return { ok: false, error: fresh.error };
+  if (!fresh.config) {
+    return { ok: false, error: new Error("Success fee haijapakiwa kutoka kwenye seva.") };
+  }
+  if (fresh.config.is_enabled !== shown) {
+    return { ok: false, error: new Error("Hali ilikuwa imebadilika kwenye seva. Sasa unaona hali mpya; bofya tena kama bado unataka kuibadilisha.") };
+  }
+
+  const cur = fresh.config;
   const newState = !cur.is_enabled;
   write({ ...cur, is_enabled: newState });
 

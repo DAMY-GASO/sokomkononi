@@ -89,6 +89,14 @@ export async function toggleLeadingFeeAsync() {
     };
   }
 
+  // Toggle ya seva "inageuza" tu, kwa hiyo hakikisha kwanza kwamba
+  // tunachokiona ndicho kilicho kwenye seva.
+  const fresh = await hydrateLeadingFeeFromApi.forceRefresh();
+  if (!fresh.ok) return { ok: false, error: fresh.error };
+  if (fresh.config.is_enabled !== cur.is_enabled) {
+    return { ok: false, error: new Error("Hali ilikuwa imebadilika kwenye seva. Sasa unaona hali mpya; bofya tena kama bado unataka kuibadilisha.") };
+  }
+
   const newState = !cur.is_enabled;
   write({ ...cur, is_enabled: newState, loaded: true });
 

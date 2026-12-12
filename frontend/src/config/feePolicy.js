@@ -235,6 +235,11 @@ export const hydrateReservationFromApi = guarded(_hydrateReservationFromApi, {
   key: "feePolicy:hydrate",
 });
 
+// guarded() inaondoa { force: true } kabla ya kuita function, kwa hiyo
+// cache ya dakika 60 ilikuwa hairukwi. Tunaipitisha mara ya pili.
+hydrateReservationFromApi.forceRefresh = () =>
+  hydrateReservationFromApi({ force: true }, { force: true });
+
 // ============================================================
 // SETTINGS — toggle
 // ============================================================
