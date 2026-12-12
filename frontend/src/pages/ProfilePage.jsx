@@ -19,15 +19,11 @@ import { useLanguage } from "../context/LanguageContext.jsx";
 import Navbar from "../components/Navbar.jsx";
 import Footer from "../components/Footer.jsx";
 import BottomNav from "../components/BottomNav.jsx";
+import { useDashboardSide } from "../config/dashboardSideStore.js";
 import {
-  useDashboardSide,
-  setDashboardSide,
-} from "../config/dashboardSideStore.js";
-import {
-  User, Mail, Phone, MapPin, Camera, Pencil, Check, X, Shield, Lock,
-  Bell, Globe, Eye, EyeOff, LogOut, Trash2, Home, Heart, MessageSquare,
-  Star, Calendar, Settings, ChevronRight, AlertTriangle, Tag,
-  ShoppingBag, Loader2, Copy, KeyRound, ChevronLeft,
+  User, Mail, Phone, MapPin, Camera, Pencil, Check, Shield, Lock,
+  Bell, Globe, Eye, EyeOff, LogOut, Trash2, Calendar, Settings,
+  AlertTriangle, Tag, ShoppingBag, Loader2, ChevronLeft,
 } from "lucide-react";
 
 import PageLoader from "../components/PageLoader.jsx";
@@ -67,6 +63,8 @@ const REGIONS = [
   "Kaskazini Pemba", "Kusini Pemba", "Kaskazini Unguja", "Kusini Unguja",
   "Mjini Magharibi",
 ];
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const TABS = [
   { id: "overview", label: { sw: "Muhtasari", en: "Overview" }, icon: User },
@@ -329,16 +327,36 @@ function EditProfileTab({ user, lang }) {
   };
 
   const handleAvatarChange = async (e) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
+    // Ruhusu kuchagua faili lile lile tena baada ya kosa
+    input.value = "";
     if (!file) return;
+    setError("");
+
+    if (!file.type.startsWith("image/")) {
+      setError(
+        lang === "sw" ? "Chagua faili la picha tu." : "Please choose an image file."
+      );
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setError(
+        lang === "sw"
+          ? "Picha ni kubwa mno (kikomo MB 5)."
+          : "Image is too large (limit 5 MB)."
+      );
+      return;
+    }
+
     const prev = avatar;
     const preview = URL.createObjectURL(file);
     setAvatar(preview);
     const res = await updateAvatarAsync(file);
+    URL.revokeObjectURL(preview);
     if (!res.ok) {
-      URL.revokeObjectURL(preview);
       setAvatar(prev);
-      alert(
+      setError(
         res.error?.message ||
           (lang === "sw"
             ? "Imeshindwa kupakia picha. Jaribu tena."
@@ -657,15 +675,19 @@ function DataExportButton({ lang }) {
   const t = (sw, en) => (lang === "sw" ? sw : en);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const [direct, setDirect] = useState(false); // true = kiungo kimefunguliwa moja kwa moja
+  const [direct, setDirect] = useState(false); // true = kiungo kimepatikana moja kwa moja
+  const [downloadUrl, setDownloadUrl] = useState("");
   const [error, setError] = useState("");
   const handle = async () => {
     if (busy) return;
-    setBusy(true); setError(""); setDone(false); setDirect(false);
+    setBusy(true); setError(""); setDone(false); setDirect(false); setDownloadUrl("");
     try {
       const res = await securityApi.exportData();
       if (res?.url) {
+        // window.open baada ya await mara nyingi huzuiwa na popup blocker,
+        // kwa hiyo pia tunaonyesha kiungo cha kubonyeza.
         window.open(res.url, "_blank", "noopener,noreferrer");
+        setDownloadUrl(res.url);
         setDirect(true);
       }
       setDone(true);
@@ -703,6 +725,15 @@ function DataExportButton({ lang }) {
                 "Your download opened in a new window.")
             : t("Ombi limepokelewa. Angalia barua pepe yako kwa kiungo cha kupakua (inaweza kuchukua dakika chache).",
                 "Request received. Check your email for a download link (it may take a few minutes).")}
+        </p>
+      )}
+      {downloadUrl && (
+        <p className="text-xs mt-2 text-center">
+          <a href={downloadUrl} target="_blank" rel="noopener noreferrer"
+             className="underline" style={{ color: COLORS.green }}>
+            {t("Kiungo hakijafunguka? Bonyeza hapa kupakua.",
+               "Didn't open? Click here to download.")}
+          </a>
         </p>
       )}
       {error && (
@@ -1000,6 +1031,29 @@ function SecurityTab({ lang, user }) {
 // ============================================================
 // NOTIFICATIONS TAB — API-backed
 // ============================================================
+// Toggle iko nje ya NotificationsTab ili isitengenezwe upya (remount)
+// kila render — vinginevyo animation na focus vinapotea.
+function Toggle({ checked, onChange, label }) {
+  return (
+    <button
+      type="button"
+      onClick={onChange}
+      className={`relative w-11 h-6 rounded-full transition-colors ${
+        checked ? "bg-gold" : "bg-hairline"
+      }`}
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+          checked ? "translate-x-5" : "translate-x-0"
+        }`}
+      />
+    </button>
+  );
+}
+
 function NotificationsTab({ lang }) {
   const DEFAULT_PREFS = {
     email_deals: true,
@@ -1037,16 +1091,16 @@ function NotificationsTab({ lang }) {
   }, []);
 
   const toggle = async (key) => {
-    const prev = settings;
-    const next = { ...prev, [key]: !prev[key] };
-    setSettings(next);
+    const nextValue = !settings[key];
+    setSettings((s) => ({ ...s, [key]: nextValue }));
     setError("");
-    const r = await saveNotificationPrefs({ [key]: next[key] });
+    const r = await saveNotificationPrefs({ [key]: nextValue });
     if (r.ok) {
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } else {
-      setSettings(prev);
+      // Rudisha ufunguo huo tu (si mabadiliko ya funguo nyingine)
+      setSettings((s) => ({ ...s, [key]: !nextValue }));
       setError(
         lang === "sw"
           ? "Imeshindwa kuhifadhi mabadiliko"
@@ -1054,23 +1108,6 @@ function NotificationsTab({ lang }) {
       );
     }
   };
-
-  const Toggle = ({ checked, onChange }) => (
-    <button
-      onClick={onChange}
-      className={`relative w-11 h-6 rounded-full transition-colors ${
-        checked ? "bg-gold" : "bg-hairline"
-      }`}
-      role="switch"
-      aria-checked={checked}
-    >
-      <span
-        className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-          checked ? "translate-x-5" : "translate-x-0"
-        }`}
-      />
-    </button>
-  );
 
   const sections = [
     {
@@ -1083,7 +1120,7 @@ function NotificationsTab({ lang }) {
       ],
     },
     {
-      title: lang === "sw" ? "Taarifa za Ndani" : "Push Notifications",
+      title: lang === "sw" ? "Arifa za Push" : "Push Notifications",
       items: [
         { key: "push_deals", label: lang === "sw" ? "Vyumba vya majadiliano" : "Deal Room" },
         { key: "push_properties", label: lang === "sw" ? "Mali" : "Listings" },
@@ -1105,6 +1142,11 @@ function NotificationsTab({ lang }) {
 
   return (
     <div className="space-y-5">
+      <p className="text-xs text-secondary text-center">
+        {lang === "sw"
+          ? "Arifa za ndani ya app (kengele) huonekana kila wakati. Hapa unachagua barua pepe na push tu."
+          : "In-app notifications (the bell) always appear. Here you only choose email and push."}
+      </p>
       {sections.map((section) => (
         <div
           key={section.title}
@@ -1120,6 +1162,7 @@ function NotificationsTab({ lang }) {
                 <Toggle
                   checked={!!settings[item.key]}
                   onChange={() => toggle(item.key)}
+                  label={item.label}
                 />
               </div>
             ))}
@@ -1185,9 +1228,22 @@ function PreferencesTab({ lang, setLang }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleLanguageChange = (value) => {
-    setPrefs({ ...prefs, language: value });
+  const handleLanguageChange = async (value) => {
+    const previous = prefs.language;
+    setPrefs((p) => ({ ...p, language: value }));
     if (setLang) setLang(value);
+    // Hifadhi lugha mara moja (PATCH ya sehemu): vinginevyo kufungua tena
+    // tab hii kunarudisha lugha ya zamani kutoka server.
+    const r = await savePreferences({ language: value });
+    if (!r.ok) {
+      setPrefs((p) => ({ ...p, language: previous }));
+      if (setLang) setLang(previous);
+      setError(
+        lang === "sw"
+          ? "Imeshindwa kuhifadhi lugha"
+          : "Failed to save language"
+      );
+    }
   };
 
   const handleSave = async () => {
@@ -1383,7 +1439,9 @@ export default function ProfilePage() {
 
     el.addEventListener("scroll", handleScroll);
     return () => el.removeEventListener("scroll", handleScroll);
-  }, []);
+    // Tabs hazipo wakati wa isLoading / !user, kwa hiyo tuunganishe tena
+    // zinapoonekana.
+  }, [isLoading, !!user]);
 
   const dashboardSide = useDashboardSide();
   const [viewMode, setViewModeState] = useState(dashboardSide);
@@ -1397,7 +1455,7 @@ export default function ProfilePage() {
       refreshUserAsync();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     const onRefresh = () => {
