@@ -85,8 +85,20 @@ export const authApi = {
     }),
 
   // ----- Account deletion -----
-  deleteAccount: (reason = "") =>
-    api.post("/auth/delete-account/", { reason }),
+  // Inakubali string (reason) au { reason, password, otp, code }.
+  // password -> akaunti zenye nenosiri; otp -> Google/Apple (barua pepe);
+  // code -> 2FA ikiwa imewashwa.
+  deleteAccount: (arg = "") => {
+    const p = typeof arg === "string" ? { reason: arg } : arg || {};
+    const body = { reason: p.reason || "" };
+    if (p.password) body.password = p.password;
+    if (p.otp) body.otp = p.otp;
+    if (p.code) body.code = p.code;
+    return api.post("/auth/delete-account/", body);
+  },
+  // Kwa wasio na nenosiri: tuma msimbo wa kufuta akaunti kwa barua pepe.
+  requestDeleteAccountOtp: () =>
+    api.post("/auth/delete-account/request-otp/", {}),
 
   // ----- Utility -----
   isAuthenticated: () => Boolean(getAccessToken()),

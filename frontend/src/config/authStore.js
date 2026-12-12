@@ -200,6 +200,9 @@ function normalizeUserFromApi(raw) {
     })(),
     isVerified: !!(raw.is_verified ?? raw.isVerified),
     emailVerified: !!(raw.email_verified ?? raw.emailVerified),
+    // false kwa waliojisajili kwa Google/Apple (hawana nenosiri)
+    hasPassword: (raw.has_password ?? raw.hasPassword) !== false,
+    twoFactorEnabled: !!(raw.two_factor_enabled ?? raw.twoFactorEnabled),
     phoneVerified: !!(raw.phone_verified ?? raw.phoneVerified),
     verified: !!(raw.is_verified ?? raw.verified),
     currentRole: raw.current_role || raw.currentRole || "neither",
@@ -724,7 +727,8 @@ export async function removeAvatarAsync() {
   }
 }
 
-export async function deleteAccountAsync(reason = "") {
+// arg: string (reason) au { reason, password, otp, code }
+export async function deleteAccountAsync(arg = "") {
   const previous = getCurrentUser();
   if (!previous) {
     return { ok: false, error: new Error("Hakuna mtumiaji aliyeingia") };
@@ -738,9 +742,19 @@ export async function deleteAccountAsync(reason = "") {
     };
   }
   try {
-    await authApi.deleteAccount(reason);
+    await authApi.deleteAccount(arg);
     hardReset();
     return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err };
+  }
+}
+
+// Wasio na nenosiri (Google/Apple): omba msimbo wa kufuta akaunti kwa barua pepe.
+export async function requestDeleteAccountOtpAsync() {
+  try {
+    const data = await authApi.requestDeleteAccountOtp();
+    return { ok: true, data };
   } catch (err) {
     return { ok: false, error: err };
   }

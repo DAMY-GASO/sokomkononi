@@ -715,7 +715,7 @@ function VerificationCard({ request, lang, onOpenUser }) {
 export default function VerificationSection() {
   const { lang } = useLanguage();
   const requests = useVerifications();
-  // view: "queue" = maombi yote (pending juu) | "history" = yaliyokaguliwa tayari
+  // view: "queue" = maombi yanayosubiri TU | "history" = yaliyokaguliwa (approved/rejected)
   const [view, setView] = useState("queue");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -747,7 +747,7 @@ export default function VerificationSection() {
     let result =
       view === "history"
         ? requests.filter((r) => r.status !== "pending")
-        : [...requests];
+        : requests.filter((r) => r.status === "pending");
 
     if (statusFilter !== "all") {
       result = result.filter((r) => r.status === statusFilter);
@@ -778,11 +778,8 @@ export default function VerificationSection() {
       return result;
     }
 
-    result.sort((a, b) => {
-      if (a.status === "pending" && b.status !== "pending") return -1;
-      if (a.status !== "pending" && b.status === "pending") return 1;
-      return new Date(b.submittedAt) - new Date(a.submittedAt);
-    });
+    // Foleni: la zamani zaidi juu (wa kwanza kuomba ahudumiwe kwanza)
+    result.sort((a, b) => new Date(a.submittedAt) - new Date(b.submittedAt));
 
     return result;
   }, [requests, statusFilter, typeFilter, query, view]);
@@ -844,7 +841,7 @@ export default function VerificationSection() {
           className="flex rounded-full border p-1"
         >
           {[
-            { key: "queue", label: t("Maombi", "Requests"), count: counts.total },
+            { key: "queue", label: t("Maombi", "Requests"), count: counts.pending },
             {
               key: "history",
               label: t("Historia", "History"),
@@ -876,35 +873,37 @@ export default function VerificationSection() {
         </div>
       </div>
 
-      <div className="flex gap-2 mb-3 overflow-x-auto pb-2 sm:justify-center">
-        <button
-          onClick={() => setStatusFilter("all")}
-          style={{
-            background: statusFilter === "all" ? COLORS.gold : "rgb(var(--c-card))",
-            color: "var(--text-primary)",
-            borderColor: COLORS.sandLine,
-          }}
-          className="text-xs font-semibold px-3 py-1.5 rounded-full border whitespace-nowrap shrink-0"
-        >
-          {t("Zote", "All")} ({view === "history" ? counts.history : counts.total})
-        </button>
-        {VERIFICATION_STATUSES.filter(
-          (status) => view !== "history" || status.key !== "pending"
-        ).map((status) => (
+      {view === "history" && (
+        <div className="flex gap-2 mb-3 overflow-x-auto pb-2 sm:justify-center">
           <button
-            key={status.key}
-            onClick={() => setStatusFilter(status.key)}
+            onClick={() => setStatusFilter("all")}
             style={{
-              background: statusFilter === status.key ? COLORS.gold : "rgb(var(--c-card))",
+              background: statusFilter === "all" ? COLORS.gold : "rgb(var(--c-card))",
               color: "var(--text-primary)",
               borderColor: COLORS.sandLine,
             }}
             className="text-xs font-semibold px-3 py-1.5 rounded-full border whitespace-nowrap shrink-0"
           >
-            {status.label?.[lang] || status.label?.sw}
+            {t("Zote", "All")} ({view === "history" ? counts.history : counts.total})
           </button>
-        ))}
-      </div>
+          {VERIFICATION_STATUSES.filter(
+            (status) => view !== "history" || status.key !== "pending"
+          ).map((status) => (
+            <button
+              key={status.key}
+              onClick={() => setStatusFilter(status.key)}
+              style={{
+                background: statusFilter === status.key ? COLORS.gold : "rgb(var(--c-card))",
+                color: "var(--text-primary)",
+                borderColor: COLORS.sandLine,
+              }}
+              className="text-xs font-semibold px-3 py-1.5 rounded-full border whitespace-nowrap shrink-0"
+            >
+              {status.label?.[lang] || status.label?.sw}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
         <div className="relative flex-1 min-w-0">
@@ -956,7 +955,10 @@ export default function VerificationSection() {
                     "Maombi yaliyoidhinishwa au kukataliwa yataonekana hapa.",
                     "Approved or rejected requests will appear here."
                   )
-                : t("Maombi yataonekana hapa.", "Requests will appear here.")}
+                : t(
+                    "Hakuna maombi yanayosubiri. Yaliyokaguliwa yapo kwenye Historia.",
+                    "No pending requests. Reviewed ones are in History."
+                  )}
           </p>
         </div>
       ) : (

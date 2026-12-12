@@ -12,6 +12,7 @@ import {
   updateProfileAsync,
   changePasswordAsync,
   deleteAccountAsync,
+  requestDeleteAccountOtpAsync,
   updateAvatarAsync,
   refreshUserAsync,
 } from "../config/authStore.js";
@@ -30,6 +31,7 @@ import PageLoader from "../components/PageLoader.jsx";
 import { securityApi } from "../api/security.js";
 import { getRefreshToken } from "../api/client.js";
 import TwoFactorCard from "../components/TwoFactorCard.jsx";
+import RevealPasswordInput from "../components/RevealPasswordInput.jsx";
 import {
   fetchNotificationPrefs,
   saveNotificationPrefs,
@@ -77,15 +79,42 @@ const TABS = [
 // ============================================================
 // DELETE ACCOUNT MODAL
 // ============================================================
-function DeleteAccountModal({ onClose, onConfirm, lang, deleting }) {
+function DeleteAccountModal({
+  onClose, onConfirm, onRequestOtp, lang, deleting,
+  hasPassword = true, twoFactorEnabled = false,
+}) {
   const [reason, setReason] = useState("");
   const [confirmText, setConfirmText] = useState("");
+  const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
+  const [code, setCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpEmail, setOtpEmail] = useState("");
   const [error, setError] = useState("");
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
   const requiredText = "DELETE";
 
-  const handleConfirm = () => {
+  const errText = (err, fallbackSw, fallbackEn) =>
+    err?.data?.detail || err?.message || t(fallbackSw, fallbackEn);
+
+  const handleSendOtp = async () => {
+    if (otpBusy) return;
+    setOtpBusy(true);
+    setError("");
+    const res = await onRequestOtp();
+    setOtpBusy(false);
+    if (res?.ok) {
+      setOtpSent(true);
+      setOtpEmail(res.data?.email || "");
+    } else {
+      setError(errText(res?.error, "Imeshindwa kutuma msimbo", "Failed to send code"));
+    }
+  };
+
+  const handleConfirm = async () => {
+    setError("");
     if (confirmText !== requiredText) {
       setError(
         t(
@@ -95,7 +124,29 @@ function DeleteAccountModal({ onClose, onConfirm, lang, deleting }) {
       );
       return;
     }
-    onConfirm(reason);
+    if (hasPassword && !password) {
+      setError(t("Weka nenosiri lako", "Enter your password"));
+      return;
+    }
+    if (!hasPassword && otp.length !== 6) {
+      setError(
+        t("Weka msimbo wa tarakimu 6 kutoka barua pepe yako",
+          "Enter the 6-digit code from your email")
+      );
+      return;
+    }
+    if (twoFactorEnabled && !code.trim()) {
+      setError(t("Weka msimbo wa 2FA", "Enter your 2FA code"));
+      return;
+    }
+    const res = await onConfirm({
+      reason,
+      ...(hasPassword ? { password } : { otp }),
+      ...(twoFactorEnabled ? { code: code.trim() } : {}),
+    });
+    if (res && !res.ok) {
+      setError(errText(res.error, "Imeshindwa kufuta akaunti", "Failed to delete account"));
+    }
   };
 
   return (
@@ -129,6 +180,76 @@ function DeleteAccountModal({ onClose, onConfirm, lang, deleting }) {
             className="w-full mt-1 border border-hairline rounded-lg px-3 py-2 text-sm outline-none focus:border-gold resize-none disabled:opacity-50"
           />
         </label>
+
+        {hasPassword ? (
+          <label className="block mb-3">
+            <span className="text-body-sm font-semibold text-secondary">
+              {t("Nenosiri lako", "Your password")}
+            </span>
+            <RevealPasswordInput
+              lang={lang}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              disabled={deleting}
+              placeholder={t("Nenosiri", "Password")}
+              className="w-full mt-1 border border-hairline rounded-lg px-3 py-2 text-sm outline-none focus:border-rust disabled:opacity-50"
+            />
+          </label>
+        ) : (
+          <div className="mb-3">
+            <p className="text-xs text-secondary mb-2">
+              {t(
+                "Uliingia kwa Google/Apple, kwa hiyo hatuna nenosiri lako. Tutatuma msimbo kwenye barua pepe yako kuthibitisha.",
+                "You signed in with Google/Apple, so there's no password. We'll email you a code to confirm."
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={handleSendOtp}
+              disabled={otpBusy || deleting}
+              className="w-full py-2 border border-hairline rounded-lg text-sm font-semibold text-secondary disabled:opacity-50 flex items-center justify-center gap-1.5"
+            >
+              {otpBusy && <Loader2 size={14} className="animate-spin" />}
+              {otpSent
+                ? t("Tuma msimbo tena", "Resend code")
+                : t("Tuma msimbo kwa barua pepe", "Email me a code")}
+            </button>
+            {otpSent && (
+              <>
+                <p className="text-xs text-secondary mt-2">
+                  {t("Msimbo umetumwa", "Code sent")}
+                  {otpEmail ? ` (${otpEmail})` : ""}
+                </p>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                  disabled={deleting}
+                  placeholder="______"
+                  className="w-full mt-2 border border-hairline rounded-lg px-3 py-2 text-sm outline-none focus:border-rust text-center font-mono tracking-widest disabled:opacity-50"
+                />
+              </>
+            )}
+          </div>
+        )}
+
+        {twoFactorEnabled && (
+          <label className="block mb-3">
+            <span className="text-body-sm font-semibold text-secondary">
+              {t("Msimbo wa 2FA (au recovery code)", "2FA code (or recovery code)")}
+            </span>
+            <input
+              type="text"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={deleting}
+              autoComplete="one-time-code"
+              className="w-full mt-1 border border-hairline rounded-lg px-3 py-2 text-sm outline-none focus:border-rust text-center font-mono disabled:opacity-50"
+            />
+          </label>
+        )}
 
         <label className="block mb-4">
           <span className="text-body-sm font-semibold text-secondary">
@@ -809,141 +930,157 @@ function SecurityTab({ lang, user }) {
     setTimeout(() => setSaved(false), 3000);
   };
 
-  const handleDeleteAccount = async (reason) => {
+  const handleDeleteAccount = async (payload) => {
     setDeleting(true);
-    const res = await deleteAccountAsync(reason);
+    const res = await deleteAccountAsync(payload);
     setDeleting(false);
 
     if (res.ok) {
       await logoutAsync();
       navigate("/");
-    } else {
-      alert(
-        res.error?.message ||
-          (lang === "sw"
-            ? "Imeshindwa kufuta akaunti"
-            : "Failed to delete account")
-      );
     }
+    // Kosa linaonyeshwa ndani ya modal (si alert)
+    return res;
   };
+
+  const handleRequestDeleteOtp = () => requestDeleteAccountOtpAsync();
 
   return (
     <div className="space-y-6">
-      <form
-        onSubmit={handleSubmit}
-        className="bg-card rounded-xl border border-hairline p-5"
-      >
-        <h3 className="font-semibold text-primary mb-4 text-center">
-          {lang === "sw" ? "Badilisha Nenosiri" : "Change Password"}
-        </h3>
-        <div className="space-y-4 max-w-md mx-auto">
-          <div>
-            <label className="block text-body-sm font-semibold text-secondary mb-1.5 text-center">
-              {lang === "sw" ? "Nenosiri la Sasa" : "Current Password"}
-            </label>
-            <div className="relative">
-              <Lock
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-              />
-              <input
-                type={showCurrent ? "text" : "password"}
-                value={form.current}
-                onChange={(e) => setForm({ ...form, current: e.target.value })}
-                className="w-full border border-hairline rounded-lg pl-10 pr-10 py-2.5 text-sm focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition-colors text-center"
-              />
-              <button
-                type="button"
-                onClick={() => setShowCurrent(!showCurrent)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-secondary"
-              >
-                {showCurrent ? <Eye size={16} /> : <EyeOff size={16} />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-body-sm font-semibold text-secondary mb-1.5 text-center">
-              {lang === "sw" ? "Nenosiri Jipya" : "New Password"}
-            </label>
-            <div className="relative">
-              <Lock
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-              />
-              <input
-                type={showNew ? "text" : "password"}
-                value={form.new}
-                onChange={(e) => setForm({ ...form, new: e.target.value })}
-                className="w-full border border-hairline rounded-lg pl-10 pr-10 py-2.5 text-sm focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition-colors text-center"
-              />
-              <button
-                type="button"
-                onClick={() => setShowNew(!showNew)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-secondary"
-              >
-                {showNew ? <Eye size={16} /> : <EyeOff size={16} />}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-body-sm font-semibold text-secondary mb-1.5 text-center">
-              {lang === "sw" ? "Thibitisha Nenosiri Jipya" : "Confirm New Password"}
-            </label>
-            <div className="relative">
-              <Lock
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-              />
-              <input
-                type={showConfirm ? "text" : "password"}
-                value={form.confirm}
-                onChange={(e) => setForm({ ...form, confirm: e.target.value })}
-                className="w-full border border-hairline rounded-lg pl-10 pr-10 py-2.5 text-sm focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition-colors text-center"
-              />
-              <button
-                type="button"
-                onClick={() => setShowConfirm(!showConfirm)}
-                               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-secondary"
-              >
-                {showConfirm ? <Eye size={16} /> : <EyeOff size={16} />}
-              </button>
-            </div>
-          </div>
-
-          {error && (
-            <p className="text-sm text-rust flex items-center justify-center gap-1.5">
-              <AlertTriangle size={14} />
-              {error}
-            </p>
-          )}
-
-          {saved && (
-            <p className="text-sm text-green flex items-center justify-center gap-1.5">
-              <Check size={16} />
-              {lang === "sw" ? "Nenosiri limebadilishwa!" : "Password changed!"}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full px-6 py-2.5 bg-gold hover:bg-flame text-night rounded-lg font-semibold text-sm transition-colors disabled:opacity-60 flex items-center justify-center gap-1.5"
+      {user?.hasPassword === false ? (
+        <div className="bg-card rounded-xl border border-hairline p-5 text-center">
+          <div
+            className="w-10 h-10 rounded-lg flex items-center justify-center mx-auto mb-3"
+            style={{ background: `${COLORS.green}15` }}
           >
-            {saving ? (
-              <>
-                <Loader2 size={14} className="animate-spin" />
-                {lang === "sw" ? "Inabadilisha..." : "Changing..."}
-              </>
-            ) : lang === "sw" ? (
-              "Badilisha Nenosiri"
-            ) : (
-              "Change Password"
-            )}
-          </button>
+            <Lock size={18} color={COLORS.green} />
+          </div>
+          <h3 className="font-semibold text-primary mb-1">
+            {lang === "sw" ? "Nenosiri" : "Password"}
+          </h3>
+          <p className="text-sm text-secondary max-w-md mx-auto">
+            {lang === "sw"
+              ? "Uliingia kwa Google/Apple, kwa hiyo akaunti yako haina nenosiri la kubadilisha. Ukitaka kuweka nenosiri, tumia \"Umesahau nenosiri\" kwenye ukurasa wa kuingia."
+              : "You signed in with Google/Apple, so your account has no password to change. To set one, use \"Forgot password\" on the login page."}
+          </p>
         </div>
-      </form>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="bg-card rounded-xl border border-hairline p-5"
+        >
+          <h3 className="font-semibold text-primary mb-4 text-center">
+            {lang === "sw" ? "Badilisha Nenosiri" : "Change Password"}
+          </h3>
+          <div className="space-y-4 max-w-md mx-auto">
+            <div>
+              <label className="block text-body-sm font-semibold text-secondary mb-1.5 text-center">
+                {lang === "sw" ? "Nenosiri la Sasa" : "Current Password"}
+              </label>
+              <div className="relative">
+                <Lock
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                />
+                <input
+                  type={showCurrent ? "text" : "password"}
+                  value={form.current}
+                  onChange={(e) => setForm({ ...form, current: e.target.value })}
+                  className="w-full border border-hairline rounded-lg pl-10 pr-10 py-2.5 text-sm focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition-colors text-center"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrent(!showCurrent)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-secondary"
+                >
+                  {showCurrent ? <Eye size={16} /> : <EyeOff size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-body-sm font-semibold text-secondary mb-1.5 text-center">
+                {lang === "sw" ? "Nenosiri Jipya" : "New Password"}
+              </label>
+              <div className="relative">
+                <Lock
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                />
+                <input
+                  type={showNew ? "text" : "password"}
+                  value={form.new}
+                  onChange={(e) => setForm({ ...form, new: e.target.value })}
+                  className="w-full border border-hairline rounded-lg pl-10 pr-10 py-2.5 text-sm focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition-colors text-center"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNew(!showNew)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-secondary"
+                >
+                  {showNew ? <Eye size={16} /> : <EyeOff size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-body-sm font-semibold text-secondary mb-1.5 text-center">
+                {lang === "sw" ? "Thibitisha Nenosiri Jipya" : "Confirm New Password"}
+              </label>
+              <div className="relative">
+                <Lock
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                />
+                <input
+                  type={showConfirm ? "text" : "password"}
+                  value={form.confirm}
+                  onChange={(e) => setForm({ ...form, confirm: e.target.value })}
+                  className="w-full border border-hairline rounded-lg pl-10 pr-10 py-2.5 text-sm focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition-colors text-center"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirm(!showConfirm)}
+                                 className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-secondary"
+                >
+                  {showConfirm ? <Eye size={16} /> : <EyeOff size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <p className="text-sm text-rust flex items-center justify-center gap-1.5">
+                <AlertTriangle size={14} />
+                {error}
+              </p>
+            )}
+
+            {saved && (
+              <p className="text-sm text-green flex items-center justify-center gap-1.5">
+                <Check size={16} />
+                {lang === "sw" ? "Nenosiri limebadilishwa!" : "Password changed!"}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full px-6 py-2.5 bg-gold hover:bg-flame text-night rounded-lg font-semibold text-sm transition-colors disabled:opacity-60 flex items-center justify-center gap-1.5"
+            >
+              {saving ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  {lang === "sw" ? "Inabadilisha..." : "Changing..."}
+                </>
+              ) : lang === "sw" ? (
+                "Badilisha Nenosiri"
+              ) : (
+                "Change Password"
+              )}
+            </button>
+          </div>
+        </form>
+      )}
 
       {!(
         user?.role === "Admin" ||
@@ -1022,6 +1159,9 @@ function SecurityTab({ lang, user }) {
           deleting={deleting}
           onClose={() => setShowDeleteModal(false)}
           onConfirm={handleDeleteAccount}
+          onRequestOtp={handleRequestDeleteOtp}
+          hasPassword={user?.hasPassword !== false}
+          twoFactorEnabled={!!user?.twoFactorEnabled}
         />
       )}
     </div>

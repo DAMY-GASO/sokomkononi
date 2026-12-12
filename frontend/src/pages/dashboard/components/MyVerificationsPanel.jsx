@@ -281,6 +281,16 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
+  // Aliyeshathibitishwa (ombi limeidhinishwa) hapewi tena chaguo la kuomba.
+  const isVerified = requests.some((r) => r.status === "approved");
+  // Aina zenye ombi linalosubiri haziwezi kuombwa tena.
+  const pendingTypes = new Set(
+    requests.filter((r) => r.status === "pending").map((r) => r.type)
+  );
+  const canRequest =
+    !isVerified &&
+    VERIFICATION_CREATE_TYPES.some((v) => !pendingTypes.has(v.key));
+
   // Hydrate kutoka backend kwenye mount
   useEffect(() => {
     hydrateVerificationsFromApi();
@@ -310,7 +320,11 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
       });
       setShowForm(false);
     } else {
-      setError(res.error?.message || t("Imeshindwa.", "Failed."));
+      setError(
+        res.error?.data?.detail ||
+          res.error?.message ||
+          t("Imeshindwa.", "Failed.")
+      );
     }
   };
 
@@ -342,11 +356,31 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
           </p>
         </div>
 
-        {/* Kadi ya Ushawishi — inategemea upande (side) */}
-        <WhyGetVerifiedCard lang={lang} type={side} />
+        {isVerified ? (
+          <div
+            style={{ background: `${COLORS.green}12`, borderColor: `${COLORS.green}55` }}
+            className="rounded-2xl border p-5 mb-4 text-center"
+          >
+            <ShieldCheck size={28} color={COLORS.green} className="mx-auto mb-2" />
+            <p className="font-semibold text-sm" style={{ color: COLORS.green }}>
+              {t("Umethibitishwa", "You are verified")}
+            </p>
+            <p className="text-secondary text-xs mt-1">
+              {t(
+                "Huhitaji kutuma ombi tena. Beji yako inaonekana kwenye wasifu wako.",
+                "You don't need to request again. Your badge shows on your profile."
+              )}
+            </p>
+          </div>
+        ) : (
+          <>
+          {/* Kadi ya Ushawishi — inategemea upande (side) */}
+          <WhyGetVerifiedCard lang={lang} type={side} />
 
-        {/* Kadi ya Mahitaji — inategemea upande (side) */}
-        <RequirementsCard lang={lang} type={side} />
+          {/* Kadi ya Mahitaji — inategemea upande (side) */}
+          <RequirementsCard lang={lang} type={side} />
+          </>
+        )}
 
         {/* Error */}
         {error && (
@@ -358,20 +392,33 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
           </div>
         )}
 
-        {/* Button ya Kuomba */}
-        <button
-          onClick={() => setShowForm((v) => !v)}
-          style={{ background: COLORS.gold, color: COLORS.night }}
-          className="w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 mb-4"
-        >
-          {showForm ? <X size={16} /> : <Plus size={16} />}
-          {showForm
-            ? t("Funga Form", "Close Form")
-            : t("Omba Uthibitisho Mpya", "Request New Verification")}
-        </button>
+        {canRequest ? (
+          <>
+          {/* Button ya Kuomba */}
+          <button
+            onClick={() => setShowForm((v) => !v)}
+            style={{ background: COLORS.gold, color: COLORS.night }}
+            className="w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 mb-4"
+          >
+            {showForm ? <X size={16} /> : <Plus size={16} />}
+            {showForm
+              ? t("Funga Form", "Close Form")
+              : t("Omba Uthibitisho Mpya", "Request New Verification")}
+          </button>
+          </>
+        ) : (
+          !isVerified && (
+            <p className="text-center text-xs text-secondary mb-4">
+              {t(
+                "Una ombi linalosubiri ukaguzi. Utaarifiwa likikamilika.",
+                "You have a request awaiting review. You'll be notified when it's done."
+              )}
+            </p>
+          )
+        )}
 
         {/* Form */}
-        {showForm && (
+        {showForm && canRequest && (
           <form
             onSubmit={handleSubmit}
             style={{ background: "rgb(var(--c-card))", borderColor: COLORS.sandLine }}
@@ -385,14 +432,18 @@ export default function MyVerificationsPanel({ side = "buyer" }) {
               <div className="grid grid-cols-2 gap-2">
                 {VERIFICATION_CREATE_TYPES.map((v) => {
                   const Icon = v.key === "seller" ? Store : ShoppingBag;
-                  const active = form.type === v.key;
+                  const blocked = pendingTypes.has(v.key);
+                  const active = form.type === v.key && !blocked;
                   const color = v.key === "seller" ? COLORS.green : COLORS.royal;
                   return (
                     <button
                       type="button"
                       key={v.key}
+                      disabled={blocked}
+                      title={blocked ? t("Una ombi linalosubiri", "Request pending") : undefined}
                       onClick={() => setForm({ ...form, type: v.key })}
                       style={{
+                        opacity: blocked ? 0.45 : 1,
                         background: active ? `${color}12` : "rgb(var(--c-card))",
                         borderColor: active ? color : COLORS.sandLine,
                         color: active ? color : COLORS.night,
