@@ -161,8 +161,8 @@ function DeleteAccountModal({
           </h3>
           <p className="text-sm text-secondary mt-2">
             {t(
-              "Hatua hii haiwezi kurudishwa. Data yote itafutwa kabisa.",
-              "This action cannot be undone. All data will be permanently deleted."
+              "Akaunti yako itafungwa sasa, na data itafutwa kabisa baada ya siku 90.",
+              "Your account will be closed now, and your data permanently deleted after 90 days."
             )}
           </p>
         </div>
@@ -519,8 +519,8 @@ function EditProfileTab({ user, lang }) {
             </p>
             <p className="text-body-sm text-secondary mt-1">
               {lang === "sw"
-                ? "JPG, PNG au GIF. Kiwango cha juu 2MB."
-                : "JPG, PNG or GIF. Max 2MB."}
+                ? "JPG, PNG au GIF. Kiwango cha juu 5MB."
+                : "JPG, PNG or GIF. Max 5MB."}
             </p>
           </div>
         </div>
@@ -887,11 +887,11 @@ function SecurityTab({ lang, user }) {
       setError(lang === "sw" ? "Jaza sehemu zote" : "Fill all fields");
       return;
     }
-    if (form.new.length < 6) {
+    if (form.new.length < 8) {
       setError(
         lang === "sw"
-          ? "Nenosiri lazima liwe na herufi 6 au zaidi"
-          : "Password must be at least 6 characters"
+          ? "Nenosiri lazima liwe na herufi 8 au zaidi"
+          : "Password must be at least 8 characters"
       );
       return;
     }
@@ -1136,8 +1136,8 @@ function SecurityTab({ lang, user }) {
                   </p>
                   <p className="text-body-sm text-secondary mt-0.5">
                     {lang === "sw"
-                      ? "Hii itafuta akaunti yako na taarifa zote kabisa"
-                      : "This will permanently delete your account and all data"}
+                      ? "Akaunti yako itafungwa, na taarifa zote zitafutwa kabisa baada ya siku 90"
+                      : "Your account will be closed and all data permanently deleted after 90 days"}
                   </p>
                 </div>
                 <button
@@ -1256,7 +1256,6 @@ function NotificationsTab({ lang }) {
         { key: "email_deals", label: lang === "sw" ? "Vyumba vya majadiliano" : "Deal Room" },
         { key: "email_properties", label: lang === "sw" ? "Mali" : "Listings" },
         { key: "email_promotions", label: lang === "sw" ? "Matangazo" : "Promotions" },
-        { key: "email_newsletter", label: lang === "sw" ? "Newsletter" : "Newsletter" },
       ],
     },
     {
