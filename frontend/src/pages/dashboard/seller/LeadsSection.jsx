@@ -119,7 +119,14 @@ export default function LeadsSection({ onNavigate }) {
 
   const handleRemove = async (leadId) => {
     if (busy[leadId]) return;
-    if (!window.confirm(t("Ondoa lead hii?", "Remove this lead?"))) return;
+    if (
+      !window.confirm(
+        t(
+          "Futa lead hii kabisa? Hatua hii haiwezi kurudishwa.",
+          "Permanently delete this lead? This cannot be undone."
+        )
+      )
+    ) return;
 
     setBusy((b) => ({ ...b, [leadId]: "remove" }));
 
