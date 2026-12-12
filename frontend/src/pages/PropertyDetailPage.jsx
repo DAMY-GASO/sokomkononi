@@ -401,7 +401,9 @@ function SellerCard({
 }) {
   const isReserved = status === "reserved";
   const isSold = status === "sold";
-  const isUnavailable = isReserved || isSold;
+  // paused, rejected, expired, inasubiri admin n.k.: si ya kununuliwa
+  const isInactive = !["live", "reserved", "sold"].includes(status);
+  const isUnavailable = isReserved || isSold || isInactive;
   const sellerName = property.seller_name || t(lang, "Muuzaji", "Seller");
   const sellerInitial = sellerName.charAt(0).toUpperCase();
   const sellerAvatar =
@@ -450,6 +452,12 @@ function SellerCard({
             {t(lang, "Hariri Tangazo", "Edit Listing")}
           </Link>
         </>
+      ) : isInactive ? (
+        <div className="p-3 rounded-xl bg-page border border-hairline">
+          <p className="text-body-sm text-secondary text-center">
+            {t(lang, "Tangazo hili halipatikani kwa sasa.", "This listing is not available right now.")}
+          </p>
+        </div>
       ) : isUnavailable ? (
         <>
           <div className="mb-3 p-3 rounded-xl bg-gold/10 border border-gold/30">
@@ -514,9 +522,11 @@ function SellerCard({
             {t(lang, "Ripoti Muuzaji Huyu", "Report this Seller")}
           </button>
         )}
-        <p className="text-body-sm text-secondary text-center">
-          {t(lang, "Muuzaji amethibitishwa na SokoMkononi", "Seller verified by SokoMkononi")}
-        </p>
+        {property.verified && (
+          <p className="text-body-sm text-secondary text-center">
+            {t(lang, "Muuzaji amethibitishwa na SokoMkononi", "Seller verified by SokoMkononi")}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -604,7 +614,7 @@ export default function PropertyDetailPage() {
 
     (async () => {
       try {
-        const detailRes = await fetchListingDetailAsync(id);
+        const detailRes = await fetchListingDetailAsync(id, { force: true });
         if (cancelled) return;
 
         if (detailRes?.ok && detailRes.listing) {
@@ -815,6 +825,7 @@ export default function PropertyDetailPage() {
 
   const handleStartDealRoom = async () => {
     if (isOwner || contactLoading) return;
+    if (!["live", "reserved"].includes(property.status)) return;
     if (!user) {
       navigate("/login", {
         state: { from: `${location.pathname}${location.search}`, openContactModal: true },

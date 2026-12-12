@@ -51,7 +51,9 @@ const POLL_INTERVAL_MS = 60_000;
 // ============================================================
 function normalizeStatus(s) {
   if (s == null) return "";
-  return String(s).trim().toLowerCase();
+  const v = String(s).trim().toLowerCase();
+  // "in_review" ni jina la zamani la "pending_approval" (sawa na Moderation)
+  return v === "in_review" ? "pending_approval" : v;
 }
 
 function categoryToString(cat) {
@@ -122,12 +124,13 @@ function isUnpaid(listing) {
 
   const s = normalizeStatus(listing.status);
 
-  if (s === "pending_payment" || s === "approved_pending_payment") {
+  // pending_payment = bado haijawasilishwa; ada hulipwa baada ya admin kukagua
+  if (s === "approved_pending_payment") {
     return true;
   }
 
   if (
-    ["draft", "live", "reserved", "sold", "paused", "in_review",
+    ["draft", "pending_payment", "live", "reserved", "sold", "paused", "in_review",
      "rejected", "expired", "needs_edit", "paid_pending_approval",
      "pending_approval"].includes(s)
   ) {
@@ -153,7 +156,7 @@ const BULK_ELIGIBLE = {
   pause: (s) => s === "live",
   resume: (s) => s === "paused",
   submit: (s) => ["draft", "pending_payment", "needs_edit", "rejected"].includes(s),
-  delete: (s) => s !== "sold",
+  delete: (s) => !["sold", "reserved"].includes(s),
 };
 
 // ============================================================
@@ -658,16 +661,18 @@ function ListingCard({
           />
         )}
 
-        <ActionBtn
-          icon={isBusy ? Loader2 : Trash2}
-          label={t("Futa", "Delete")}
-          color={COLORS.rust}
-          onClick={() => onRemove(listing.id)}
-          disabled={isBusy}
-          spin={isBusy}
-          danger
-          className="ml-auto"
-        />
+        {BULK_ELIGIBLE.delete(status) && (
+          <ActionBtn
+            icon={isBusy ? Loader2 : Trash2}
+            label={t("Futa", "Delete")}
+            color={COLORS.rust}
+            onClick={() => onRemove(listing.id)}
+            disabled={isBusy}
+            spin={isBusy}
+            danger
+            className="ml-auto"
+          />
+        )}
       </div>
     </div>
   );
@@ -777,7 +782,6 @@ export default function MyListings({
     { key: "needs_edit", label: { sw: "Inahitaji Uhariri", en: "Needs Edit" } },
     { key: "approved_pending_payment", label: { sw: "Lipa Sasa", en: "Pay Now" } },
     { key: "paid_pending_approval", label: { sw: "Inasubiri Idhini", en: "Pending Approval" } },
-    { key: "in_review", label: { sw: "Inakaguliwa", en: "In Review" } },
     { key: "live", label: { sw: "Hai", en: "Live" } },
     { key: "reserved", label: { sw: "Imehifadhiwa", en: "Reserved" } },
     { key: "sold", label: { sw: "Imeuzwa", en: "Sold" } },

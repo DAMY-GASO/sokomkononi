@@ -855,6 +855,10 @@ export default function PostPropertyForm({
     setError("");
     setUploadProgress(photos.some((p) => p.file && !p.existing) ? 0 : null);
 
+    // Controller inaundwa mwanzoni ili "Ghairi" ifanye kazi katika hatua zote
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     // FIX W3: EDIT MODE — maandishi KABLA ya picha
     if (isEdit) {
       const payload = {
@@ -886,6 +890,15 @@ export default function PostPropertyForm({
           return;
         }
 
+        const cancelledText = t(
+          "Maandishi yamehifadhiwa. Upakiaji wa picha umeghairiwa.",
+          "Text saved. Photo upload cancelled."
+        );
+        if (controller.signal.aborted) {
+          setError(cancelledText);
+          return;
+        }
+
         // HATUA 2: Picha (maandishi yameshafanikiwa)
         const newFiles = photos.filter((p) => p.file && !p.existing).map((p) => p.file);
         if (newFiles.length || removedIds.length) {
@@ -893,7 +906,12 @@ export default function PostPropertyForm({
             newFiles,
             removedImageIds: removedIds,
             onProgress: handleUploadProgress,
+            signal: controller.signal,
           });
+          if (controller.signal.aborted) {
+            setError(cancelledText);
+            return;
+          }
           if (!imgRes.ok) {
             setError(
               errMsg(imgRes.error) ||
@@ -975,6 +993,8 @@ export default function PostPropertyForm({
       console.warn("[PostPropertyForm] final duplicate check failed:", checkErr);
     }
 
+    if (controller.signal.aborted) return;
+
     const categoryId = getCategoryIdByKey(categoryKey);
     if (!categoryId) {
       setError(
@@ -993,9 +1013,6 @@ export default function PostPropertyForm({
           file: p.file,
           filename: p.file?.name || "image.jpg",
         }));
-
-      // H2: AbortController mpya kwa kila submit
-      abortControllerRef.current = new AbortController();
 
       const uploadResult = await uploadWithProgress({
         url: "/listings/create-with-images/",
@@ -1023,7 +1040,7 @@ export default function PostPropertyForm({
         },
         files,
         onProgress: handleUploadProgress,
-        signal: abortControllerRef.current.signal,
+        signal: controller.signal,
       });
 
       // H2: Abort

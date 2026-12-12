@@ -988,13 +988,7 @@ export async function restoreListingAsync(id) {
   const snap = snapshot();
   try {
     await listingsApi.restore(id);
-    mutateBoth((list) =>
-      list.map((l) =>
-        String(l.id) === String(id)
-          ? { ...l, is_deleted: false, status: "live" }
-          : l
-      )
-    );
+    await fetchMyListingsFromApi({ force: true });
     return { ok: true };
   } catch (err) {
     if (err?.status === 404 || err?.status === 405) {
@@ -1192,13 +1186,13 @@ export async function deleteListingImageAsync(listingId, imageId) {
 // ============================================================
 const _detailInFlight = new Map(); // id -> Promise
 
-export async function fetchListingDetailAsync(id) {
+export async function fetchListingDetailAsync(id, { force = false } = {}) {
   if (!id) return { ok: false, error: new Error("id required"), listing: null };
 
   // Cache-first: kama listing ipo kwenye store na haijapitwa na wakati,
   // usipige API. Hii inasaidia sana kwa PropertyDetailPage.
   const cached = getListing(id);
-  if (cached && cached.status && cached.photos !== undefined) {
+  if (!force && cached && cached.status && cached.photos !== undefined) {
     // Kama cache ina data kamili (ina photos), tumia kwanza.
     // Refresh nyuma inaendelea (si lazima).
     return { ok: true, listing: cached, raw: cached, source: "cache" };
@@ -1277,10 +1271,8 @@ export function useUnpaidListings() {
   return mine.filter(
     (l) =>
       !l.isPaid &&
-      (l.status === "pending_payment" ||
-       l.status === "PENDING_PAYMENT" ||
-       l.status === "draft" ||
-       l.status === "DRAFT")
+      l.status === "approved_pending_payment" &&
+      l.feeAmount !== 0
   );
 }
 
@@ -1438,7 +1430,7 @@ export async function updateListingLocationAsync(id, payload) {
   }
 }
 
-export async function bulkUploadListingImagesAsync(id, files = [], { onProgress } = {}) {
+export async function bulkUploadListingImagesAsync(id, files = [], { onProgress, signal } = {}) {
   if (!Array.isArray(files) || files.length === 0) {
     return { ok: false, error: new Error("No files provided") };
   }
@@ -1447,8 +1439,8 @@ export async function bulkUploadListingImagesAsync(id, files = [], { onProgress 
     for (const f of files) {
       fd.append("images", f.file || f);
     }
-    const raw = await listingsApi.bulkUploadImages(id, fd, onProgress ? { onProgress } : undefined);
-    await fetchListingDetailAsync(id);
+    const raw = await listingsApi.bulkUploadImages(id, fd, { onProgress, signal });
+    await fetchListingDetailAsync(id, { force: true });
     return { ok: true, data: raw, count: raw?.count ?? files.length };
   } catch (err) {
     console.warn("[listingsStore] bulkUploadImages failed:", err);
@@ -1464,17 +1456,19 @@ export async function deleteImagesAndRefresh(id, removedImageIds = []) {
 
 export async function syncListingImagesAsync(
   id,
-  { newFiles = [], removedImageIds = [], onProgress } = {}
+  { newFiles = [], removedImageIds = [], onProgress, signal } = {}
 ) {
   try {
     if (newFiles.length) {
-      const r = await bulkUploadListingImagesAsync(id, newFiles, { onProgress });
+      const r = await bulkUploadListingImagesAsync(id, newFiles, { onProgress, signal });
       if (!r.ok) return r;
     }
+    // Ukighairi, usifute picha za zamani
+    if (signal?.aborted) return { ok: false, aborted: true };
     if (removedImageIds.length) {
       await deleteImagesAndRefresh(id, removedImageIds);
     }
-    await fetchListingDetailAsync(id);
+    await fetchListingDetailAsync(id, { force: true });
     return { ok: true };
   } catch (err) {
     console.warn("[listingsStore] syncListingImages failed:", err);

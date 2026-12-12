@@ -119,6 +119,9 @@ export default function ModerationSection() {
   const [bulkBusy, setBulkBusy] = useState(false);
 
   const filtersRef = useRef(null);
+  // Refresh ya kimya kimya kila sekunde 60 (muuzaji anaweza kuwasilisha/kulipa wakati wowote)
+  const [reloadKey, setReloadKey] = useState(0);
+  const loadedFilterRef = useRef(null);
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
   const formatTZS = (amount) =>
@@ -139,7 +142,7 @@ export default function ModerationSection() {
       "The listing fee has not been configured for this category yet.",
     ],
   };
-  const apiErr = (res, fallback) => {
+  const parseApiErr = (res) => {
     const err = res?.error;
     const tryParse = (v) => {
       if (typeof v !== "string") return null;
@@ -154,11 +157,17 @@ export default function ModerationSection() {
     const candidates = [
       err?.data,
       err?.data?.detail,
+      // Muundo wa bahasha: { error: { code, detail } } (angalia ApiError kwenye client.js)
+      err?.data?.error,
+      err?.data?.error?.detail,
       tryParse(err?.message),
       tryParse(err?.data?.detail),
     ].filter((c) => c && typeof c === "object");
     const withCode = candidates.find((c) => c.code);
-    const code = withCode?.code;
+    return { err, candidates, withCode, code: withCode?.code || err?.code };
+  };
+  const apiErr = (res, fallback) => {
+    const { err, candidates, withCode, code } = parseApiErr(res);
     if (code && ERROR_CODES[code]) return t(...ERROR_CODES[code]);
     // Backend detail ni Kiswahili; usionyeshe kwenye UI ya Kiingereza
     if (lang === "sw") {
@@ -192,15 +201,23 @@ export default function ModerationSection() {
   }, []);
 
   useEffect(() => {
+    const id = setInterval(() => {
+      if (!document.hidden) setReloadKey((k) => k + 1);
+    }, 60000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError("");
+    // Spinner na kufuta kosa ni kwa kichujio kipya tu, si refresh ya nyuma
+    const viewKey = `${statusFilter}:${lang}`;
+    const isBackground = loadedFilterRef.current === viewKey;
+    if (!isBackground) {
+      setLoading(true);
+      setError("");
+    }
 
     // Queue ya admin (/admin/listings/pending/) ina PENDING_APPROVAL na PAID_PENDING_APPROVAL
-    const wantPending =
-      statusFilter === "pending_approval" ||
-      statusFilter === "paid_pending_approval" ||
-      statusFilter === "zote";
     const wantPendingApproval =
       statusFilter === "pending_approval" || statusFilter === "zote";
     const wantPaid =
@@ -217,49 +234,77 @@ export default function ModerationSection() {
     const wantReserved = statusFilter === "reserved" || statusFilter === "zote";
     const wantDraft = statusFilter === "pending_payment" || statusFilter === "zote";
 
-    const tasks = [];
-    if (wantPending) tasks.push(hydrateModerationQueueFromApi());
+    // Queue inapakiwa kila mara ili data ya zamani isifunike status mpya
+    const tasks = [hydrateModerationQueueFromApi({ force: true })];
+    const load = (status) =>
+      fetchListingsByStatusAsync(status).then((r) => ({
+        ...r,
+        requestedStatus: status.toLowerCase(),
+      }));
     if (wantPendingApproval)
-      tasks.push(fetchListingsByStatusAsync("PENDING_APPROVAL"));
-    if (wantPaid) tasks.push(fetchListingsByStatusAsync("PAID_PENDING_APPROVAL"));
+      tasks.push(load("PENDING_APPROVAL"));
+    if (wantPaid) tasks.push(load("PAID_PENDING_APPROVAL"));
     if (wantAwaitingPay)
-      tasks.push(fetchListingsByStatusAsync("APPROVED_PENDING_PAYMENT"));
-    if (wantNeedsEdit) tasks.push(fetchListingsByStatusAsync("NEEDS_EDIT"));
-    if (wantLive) tasks.push(fetchListingsByStatusAsync("LIVE"));
-    if (wantRejected) tasks.push(fetchListingsByStatusAsync("REJECTED"));
-    if (wantSold) tasks.push(fetchListingsByStatusAsync("SOLD"));
-    if (wantExpired) tasks.push(fetchListingsByStatusAsync("EXPIRED"));
-    if (wantReserved) tasks.push(fetchListingsByStatusAsync("RESERVED"));
-    if (wantDraft) tasks.push(fetchListingsByStatusAsync("pending_payment"));
+      tasks.push(load("APPROVED_PENDING_PAYMENT"));
+    if (wantNeedsEdit) tasks.push(load("NEEDS_EDIT"));
+    if (wantLive) tasks.push(load("LIVE"));
+    if (wantRejected) tasks.push(load("REJECTED"));
+    if (wantSold) tasks.push(load("SOLD"));
+    if (wantExpired) tasks.push(load("EXPIRED"));
+    if (wantReserved) tasks.push(load("RESERVED"));
+    if (wantDraft) tasks.push(load("pending_payment"));
 
     Promise.all(tasks).then((results) => {
       if (cancelled) return;
-      const fetched = results.flatMap((r) => r?.listings || []);
-      if (fetched.length) {
-        setHistory((prev) => {
-          const next = { ...prev };
-          fetched.forEach((l) => {
-            if (!l || l.id == null) return;
-            next[String(l.id)] = {
-              ...(prev[String(l.id)] || {}),
-              ...l,
-              _fetchedAt: Date.now(),
-            };
-          });
-          return next;
+      // Matokeo ya cache (seva imeshindwa) hayachukuliwi kama ukweli
+      const fromServer = results.filter((r) => r?.source !== "cache");
+      const fetched = fromServer.flatMap((r) => r?.listings || []);
+      const fetchedIds = new Set(
+        fetched.filter((l) => l && l.id != null).map((l) => String(l.id))
+      );
+      const okStatuses = new Set(
+        fromServer
+          .filter((r) => r?.ok && r.requestedStatus)
+          .map((r) => r.requestedStatus)
+      );
+
+      setHistory((prev) => {
+        const next = { ...prev };
+        // Ondoa zilizokuwa na status hii lakini seva hazirudishi tena
+        Object.entries(next).forEach(([id, l]) => {
+          if (okStatuses.has(statusOf(l)) && !fetchedIds.has(id)) delete next[id];
         });
-      }
-      const allFailed = results.length > 0 && results.every((r) => !r?.ok);
-      if (allFailed) {
+        fetched.forEach((l) => {
+          if (!l || l.id == null) return;
+          next[String(l.id)] = {
+            ...(prev[String(l.id)] || {}),
+            ...l,
+            _fetchedAt: Date.now(),
+          };
+        });
+        return next;
+      });
+      // Seva ndiyo chanzo cha ukweli: futa maamuzi ya ndani kwa zilizopakiwa upya
+      setDecided((prev) => {
+        const next = { ...prev };
+        fetchedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+
+      const statusResults = results.filter((r) => r?.requestedStatus);
+      const allFailed =
+        statusResults.length > 0 && statusResults.every((r) => !r.ok || r.source === "cache");
+      if (!isBackground) {
         setError(
-          t(
-            "Imeshindwa kupakia orodha kwa kichujio hiki.",
-            "Could not load listings for this filter."
-          )
+          allFailed
+            ? t(
+                "Imeshindwa kupakia orodha kwa kichujio hiki.",
+                "Could not load listings for this filter."
+              )
+            : ""
         );
-      } else {
-        setError("");
       }
+      loadedFilterRef.current = viewKey;
       setLoading(false);
     });
 
@@ -267,7 +312,7 @@ export default function ModerationSection() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter, lang]);
+  }, [statusFilter, lang, reloadKey]);
 
   // Queue + history zimeunganishwa (queue ina data mpya zaidi). Status halisi
   // inabaki — hatulazimishi PENDING_APPROVAL, ili tangazo lililolipwa lisionekane jipya.
@@ -500,14 +545,20 @@ export default function ModerationSection() {
     const snapshot = queue.find((q) => String(q.id) === String(listingId));
     // Bure → endpoint ya approve (inaruhusu hata kundi lisilo na kanuni ya ada);
     // lenye ada → Request Payment.
-    const res = isFree
+    let free = isFree;
+    let res = free
       ? await approveListingFromQueueAsync(listingId)
-      : await requestPaymentListingAsync(listingId, reason, { isFree });
+      : await requestPaymentListingAsync(listingId, reason, { isFree: false });
+    // Ada haikuwa imewekwa kwenye listing lakini kundi lina ada: omba malipo
+    if (free && !res.ok && parseApiErr(res).code === "PAYMENT_REQUIRED") {
+      free = false;
+      res = await requestPaymentListingAsync(listingId, reason, { isFree: false });
+    }
     clearBusy(listingId);
     setRequestPaymentModal(null);
     if (res.ok) {
       const newStatus =
-        res.listing?.status || (isFree ? "LIVE" : "APPROVED_PENDING_PAYMENT");
+        res.listing?.status || (free ? "LIVE" : "APPROVED_PENDING_PAYMENT");
       const finalStatus = String(newStatus).toUpperCase();
       markDecided(listingId, finalStatus);
       addToHistory({
