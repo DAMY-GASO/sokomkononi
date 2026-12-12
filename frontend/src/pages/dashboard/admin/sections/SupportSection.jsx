@@ -8,9 +8,6 @@
 //   - Inafungua ticket husika + ina-scroll
 //   - Inahydrate tickets kwenye mount (na refresh kila 30s kama ipo wazi)
 //   - Badge ya "NEW" kwa tickets zisizo na assignment na zilizo OPEN
-//
-// IMETOLEWA:
-//   - SLA Overdue (badge, stats card, sorting, na store field)
 // ============================================================
 
 import React, { useState, useMemo, useRef, useEffect } from "react";
@@ -1347,7 +1344,7 @@ export default function SupportSection() {
     if (failed.length === 0) setBulkText("");
   };
 
-  // ── Ticket counts (SLA Overdue imeondolewa) ──
+  // ── Ticket counts ──
   const ticketCounts = useMemo(() => {
     const total = tickets.length;
     const open = tickets.filter((t) => t.status === "open").length;
@@ -1383,24 +1380,34 @@ export default function SupportSection() {
       );
     }
 
-    // Ticket iliyochaguliwa iwe juu
-    if (focusedTicketId) {
-      result.sort((a, b) => {
-        if (a.id === focusedTicketId) return -1;
-        if (b.id === focusedTicketId) return 1;
-        return 0;
-      });
-    } else {
-      const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
-      result.sort((a, b) => {
-        const aPrio = priorityOrder[a.priority] ?? 99;
-        const bPrio = priorityOrder[b.priority] ?? 99;
-        if (aPrio !== bPrio) return aPrio - bPrio;
-        return (
-          new Date(b.updatedAt || b.createdAt) -
-          new Date(a.updatedAt || a.createdAt)
-        );
-      });
+    // Mpangilio: tickets zinazohitaji kazi (open / in_progress) kwanza,
+    // kisha zilizokamilika (resolved / closed). Ndani ya kila kundi:
+    // kipaumbele (urgent → low), kisha zilizosasishwa hivi karibuni.
+    const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
+    const isDone = (tk) => tk.status === "resolved" || tk.status === "closed";
+    result.sort((a, b) => {
+      const aDone = isDone(a) ? 1 : 0;
+      const bDone = isDone(b) ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      const aPrio = priorityOrder[a.priority] ?? 99;
+      const bPrio = priorityOrder[b.priority] ?? 99;
+      if (aPrio !== bPrio) return aPrio - bPrio;
+      return (
+        new Date(b.updatedAt || b.createdAt) -
+        new Date(a.updatedAt || a.createdAt)
+      );
+    });
+
+    // Ticket iliyochaguliwa (?ticket=) iwe juu kabisa — mpangilio wa
+    // zilizobaki unabaki kama ulivyo.
+    if (focusedTicketId != null) {
+      const idx = result.findIndex(
+        (tk) => String(tk.id) === String(focusedTicketId)
+      );
+      if (idx > 0) {
+        const [focused] = result.splice(idx, 1);
+        result.unshift(focused);
+      }
     }
     return result;
   }, [tickets, statusFilter, categoryFilter, ticketQuery, focusedTicketId]);
