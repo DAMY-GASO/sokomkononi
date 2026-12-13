@@ -3,8 +3,16 @@ import ReactDOM from "react-dom/client";
 import App from "./App.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import { applyTheme, getTheme } from "./config/themeStore.js";
+
+
 import "./index.css";
-import "leaflet/dist/leaflet.css";
+// fonts.css lazima iwe BAADA ya index.css (inabadilisha font-family ya body)
+import "./fonts.css";
+
+// ✅ "leaflet/dist/leaflet.css" imeondolewa hapa kwa makusudi.
+// Iliifanya chunk nzima ya Leaflet ipakuliwe kwenye ukurasa wa mwanzo.
+// Sasa iagize kwenye kila faili inayotumia Leaflet:
+//     import "leaflet/dist/leaflet.css";
 
 // Safisha cookies
 function purgeStaleCsrfCookies() {

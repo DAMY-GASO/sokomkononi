@@ -70,10 +70,18 @@ export default function TrustBar() {
                   <Icon size={20} strokeWidth={1.9} />
                 </span>
 
+                {/* ✅ CONTRAST FIX: maandishi yanatumia rangi ya msingi (text-primary)
+                    badala ya rangi ile ile ya mandharinyuma. Rangi ya kila kadi
+                    inabaki kwenye nukta na mpaka. */}
                 <span
-                  className="absolute right-0 top-0 text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
-                  style={{ background: `${color}15`, color }}
+                  className="absolute right-0 top-0 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full text-primary"
+                  style={{ background: `${color}15`, border: `1px solid ${color}40` }}
                 >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ background: color }}
+                  />
                   {hint}
                 </span>
 

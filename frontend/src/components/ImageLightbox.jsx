@@ -195,8 +195,10 @@ export default function ImageLightbox({
             onLoad={() => setLoading(false)}
             onError={() => setLoading(false)}
             draggable={false}
+            /* ✅ `scale-200` haipo kwenye Tailwind ya kawaida (zoom haikufanya kazi).
+               `scale-[2]` ni arbitrary value, inafanya kazi bila config. */
             className={`max-w-full max-h-full object-contain transition-transform duration-200 ${
-              zoomed ? "scale-200 cursor-zoom-out" : "scale-100 cursor-zoom-in"
+              zoomed ? "scale-[2] cursor-zoom-out" : "scale-100 cursor-zoom-in"
             }`}
             style={{ touchAction: zoomed ? "pinch-zoom" : "pan-y" }}
           />

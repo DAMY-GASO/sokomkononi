@@ -18,16 +18,24 @@ const HERO_SUB    = "#FFFFFF";
 const HERO_MUTED  = "rgba(255,255,255,0.80)"; // iliongezwa kutoka 0.65 kwa contrast
 const HERO_ACCENT = COLORS.gold;
 
+/* ✅ PERFORMANCE:
+   - Simu (< 768px) na reduced-motion: maandishi yanaonekana mara moja
+     (LCP nzuri, hakuna kuandika herufi kwa herufi).
+   - Desktop: typewriter inabaki, lakini nafasi ya maandishi YOTE
+     inahifadhiwa tangu mwanzo (hakuna layout shift / CLS).
+*/
 function Typewriter({ text, speed = 22 }) {
-  const [shown, setShown] = useState("");
-  const [done, setDone] = useState(false);
+  const skip =
+    typeof window !== "undefined" &&
+    (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
+      window.matchMedia?.("(max-width: 767px)").matches);
+
+  const [shown, setShown] = useState(skip ? text : "");
+  const [done, setDone] = useState(!!skip);
   const iRef = useRef(0);
 
   useEffect(() => {
-    const reduce =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) { setShown(text); setDone(true); return undefined; }
+    if (skip) { setShown(text); setDone(true); return undefined; }
     setShown(""); setDone(false); iRef.current = 0;
     const id = setInterval(() => {
       if (iRef.current >= text.length) { clearInterval(id); setDone(true); return; }
@@ -35,16 +43,22 @@ function Typewriter({ text, speed = 22 }) {
       setShown(text.slice(0, iRef.current));
     }, speed);
     return () => clearInterval(id);
-  }, [text, speed]);
+  }, [text, speed, skip]);
 
   return (
-    <span style={{ color: HERO_SUB }}>
-      {shown}
-      <span
-        aria-hidden="true"
-        className={`ml-0.5 inline-block h-[1em] w-[2px] align-middle ${done ? "animate-pulse opacity-60" : "opacity-100"}`}
-        style={{ background: HERO_ACCENT }}
-      />
+    <span className="grid" style={{ color: HERO_SUB }}>
+      {/* huhifadhi nafasi ya maandishi yote tangu mwanzo */}
+      <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+        {text}{"\u00A0"}
+      </span>
+      <span className="col-start-1 row-start-1">
+        {shown}
+        <span
+          aria-hidden="true"
+          className={`ml-0.5 inline-block h-[1em] w-[2px] align-middle ${done ? "animate-pulse opacity-60" : "opacity-100"}`}
+          style={{ background: HERO_ACCENT }}
+        />
+      </span>
     </span>
   );
 }
@@ -124,14 +138,16 @@ function TrendingCard({ listing, fallbackLabel }) {
     >
       <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-white/5" style={{ aspectRatio: "4 / 3" }}>
         {imgUrl ? (
+          /* ✅ PERFORMANCE: kontena hii ni `hidden lg:block`. `loading="eager"` na
+             `fetchPriority="high"` zilifanya simu ipakue picha hii bila kuiona,
+             ikishindana na picha ya hero. Sasa ni lazy: haipakuliwi mahali ilipofichwa. */
           <img
             src={imgUrl}
             alt={listing.title}
             width="400"
             height="300"
-            fetchPriority="high"
             decoding="async"
-            loading="eager"
+            loading="lazy"
             className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
           />
         ) : (
@@ -331,14 +347,16 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
           WebkitMaskImage: "radial-gradient(ellipse at center, black 40%, transparent 80%)",
         }}
       />
+      {/* ✅ PERFORMANCE: `blur-[...]` imeondolewa — radial-gradient tayari inafifia
+          yenyewe, na blur ya 130–150px ni ghali sana kwenye simu. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -left-32 -top-40 -z-10 h-[520px] w-[520px] rounded-full opacity-20 blur-[130px]"
+        className="pointer-events-none absolute -left-32 -top-40 -z-10 h-[520px] w-[520px] rounded-full opacity-20"
         style={{ background: "radial-gradient(circle, #FEA406 0%, transparent 70%)" }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-40 -right-40 -z-10 h-[620px] w-[620px] rounded-full opacity-25 blur-[150px]"
+        className="pointer-events-none absolute -bottom-40 -right-40 -z-10 h-[620px] w-[620px] rounded-full opacity-25"
         style={{ background: "radial-gradient(circle, #0062FD 0%, transparent 70%)" }}
       />
 
@@ -374,9 +392,10 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
               {t(" kwa urahisi na uhakika.", " easily and with confidence.")}
             </h1>
 
+            {/* ✅ minHeight imeondolewa: Typewriter yenyewe sasa inahifadhi nafasi sahihi */}
             <p
               className="mt-5 max-w-xl text-base leading-relaxed sm:text-base"
-              style={{ color: "#FFFFFF", minHeight: "4.5rem" }}
+              style={{ color: "#FFFFFF" }}
               aria-label={subtitle}
             >
               <Typewriter text={subtitle} speed={22} />

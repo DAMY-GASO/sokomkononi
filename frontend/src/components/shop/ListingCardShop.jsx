@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Heart, Eye, MapPin, ShieldCheck, ArrowRight } from "lucide-react";
 import ListingImage from "../ListingImage.jsx";
@@ -10,41 +10,43 @@ function formatTZS(amount) {
   return "TZS " + Math.round(amount || 0).toLocaleString("en-US");
 }
 
-// Chukua picha zote kwa mpangilio — photos, images, au imageUrl moja
+// Chukua picha zote kwa mpangilio — photos, images, au imageUrl moja.
+// ✅ PERFORMANCE: tunarudisha object NZIMA ya picha (si URL tu) ili
+// ListingImage/pickVariant ichague variant ndogo ya "card" + srcset.
+// Hapo awali URL ya picha kubwa ya asili ndiyo iliyokuwa ikitumwa.
 function getPhotos(listing) {
   if (!listing) return [];
   const arr =
-    (Array.isArray(listing.photos) && listing.photos) ||
+    (Array.isArray(listing.photos) && listing.photos.length && listing.photos) ||
     (Array.isArray(listing.images) && listing.images) ||
     [];
-  const urls = arr
+  const items = arr
     .map((img) => {
       if (!img) return null;
       if (typeof img === "string") return img;
-      return (
-        img.image_url ||
-        img.url ||
-        img.image ||
-        img.src ||
-        img.file ||
-        null
-      );
+      if (
+        img.card || img.thumb || img.detail || img.large ||
+        img.image_url || img.url || img.image || img.src
+      ) {
+        return img;
+      }
+      return img.file || null;
     })
     .filter(Boolean);
-  if (urls.length) return urls;
+  if (items.length) return items;
   if (listing.imageUrl) return [listing.imageUrl];
   return [];
 }
 
 // Badges (badge = label + color token)
-// "boost" sasa inaitwa INAVUMA / TRENDING na ina rangi sawa na badge ya
-// Trending kwenye HomePage (#E8590C) ili zisichanganywe na Featured/Advertised.
+// "boost" = INAVUMA / TRENDING. Rangi #C2410C (nyeupe juu yake ina contrast ya 5:1+)
+// ili ilingane na badge ya Trending kwenye HomePage.
 function Badge({ kind, lang }) {
   const defs = {
     new:     { label: { sw: "MPYA",        en: "NEW" },       bg: COLORS.green },
     sale:    { label: { sw: "PUNGUZO",     en: "SALE" },      bg: COLORS.rust },
     hot:     { label: { sw: "MOTO",        en: "HOT" },       bg: COLORS.gold, ink: "#011957" },
-    boost:   { label: { sw: "INAVUMA",     en: "TRENDING" },  bg: "#E8590C", ink: "#FFFFFF" },
+    boost:   { label: { sw: "INAVUMA",     en: "TRENDING" },  bg: "#C2410C", ink: "#FFFFFF" },
   };
   const d = defs[kind];
   if (!d) return null;
@@ -68,9 +70,14 @@ export default function ListingCardShop({
   className = "",
   hidePromoBadge = false,
 }) {
+  // ✅ Hooks zote juu ya `return null`.
+  // `armed` = picha za pili na kuendelea zinapakiwa baada ya mtumiaji kugusa/kutelezesha tu.
+  const [armed, setArmed] = useState(false);
+
   if (!listing) return null;
 
-  const photos = getPhotos(listing);
+  // ✅ Picha nne tu kwa kadi
+  const photos = getPhotos(listing).slice(0, 4);
   const hasMany = photos.length > 1;
   const fallbackImg = category?.imageUrl || null;
 
@@ -103,6 +110,10 @@ export default function ListingCardShop({
     onToggleSave?.(listing.id, listing);
   };
 
+  const arm = () => {
+    if (!armed) setArmed(true);
+  };
+
   return (
     <Link
       to={href}
@@ -121,25 +132,34 @@ export default function ListingCardShop({
             fallback={Icon ? <Icon size={44} strokeWidth={1.5} /> : null}
           />
         ) : hasMany ? (
-          <div className="no-scrollbar flex h-full w-full snap-x snap-mandatory gap-1 overflow-x-auto scroll-smooth">
-            {photos.map((url, idx) => (
+          <div
+            className="no-scrollbar flex h-full w-full snap-x snap-mandatory gap-1 overflow-x-auto scroll-smooth"
+            onScroll={arm}
+            onTouchStart={arm}
+            onPointerEnter={arm}
+          >
+            {photos.map((photo, idx) => (
               <div
                 key={idx}
                 className="relative h-full w-full shrink-0 snap-center overflow-hidden"
               >
-                <ListingImage
-                  src={url}
-                  variant="card"
-                  alt={`${listing.title} — ${idx + 1}`}
-                  ratio="aspect-square"
-                  width={400}
-                  height={400}
-                  fallback={
-                    idx === 0 && Icon ? (
-                      <Icon size={44} strokeWidth={1.5} />
-                    ) : null
-                  }
-                />
+                {idx === 0 || armed ? (
+                  <ListingImage
+                    src={photo}
+                    variant="card"
+                    alt={`${listing.title} — ${idx + 1}`}
+                    ratio="aspect-square"
+                    width={400}
+                    height={400}
+                    fallback={
+                      idx === 0 && Icon ? (
+                        <Icon size={44} strokeWidth={1.5} />
+                      ) : null
+                    }
+                  />
+                ) : (
+                  <div className="h-full w-full bg-sand" aria-hidden="true" />
+                )}
                 <span className="pointer-events-none absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-sm px-2 py-0.5 text-xs font-medium text-white">
                   {idx + 1}/{photos.length}
                 </span>

@@ -36,11 +36,14 @@ import { COLORS } from "./dashboard/components/shared.js";
 // RANGI ZA BADGE (kila section ina rangi yake)
 //   Featured   → navy + dhahabu   (Imependekezwa)
 //   Advertised → bluu + nyeupe    (Imetangazwa)  [kwenye AdvertisedSection]
-//   Trending   → machungwa-moto   (Inavuma)      [sawa na badge ya kadi]
+//   Trending   → machungwa meusi  (Inavuma)      [sawa na badge ya kadi]
+//
+// ✅ CONTRAST: trending bg ilikuwa #E8590C (nyeupe juu yake haikutosha).
+//    Sasa #C2410C (contrast 5:1+).
 // ============================================================
 const BADGE_COLORS = {
   featured: { bg: "#011957", ink: COLORS.gold },
-  trending: { bg: "#E8590C", ink: "#FFFFFF" },
+  trending: { bg: "#C2410C", ink: "#FFFFFF" },
 };
 
 // ============================================================

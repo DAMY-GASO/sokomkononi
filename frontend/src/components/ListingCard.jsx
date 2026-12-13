@@ -26,26 +26,32 @@ export function formatTZS(amount) {
   return "TZS " + Math.round(amount || 0).toLocaleString("en-US");
 }
 
-// Helper: Pata URL ya picha ya tangazo (inashughulikia formats zote)
+// ✅ PERFORMANCE: kwa picha ambazo ni object, tunarudisha object NZIMA
+// (si URL tu) ili ListingImage/pickVariant ichague variant ndogo + srcset.
+function pickFirst(first) {
+  if (!first) return null;
+  if (typeof first === "string") return first;
+  if (typeof first === "object") {
+    const hasUrl = first.card || first.thumb || first.image_url || first.url;
+    return hasUrl ? first : null;
+  }
+  return null;
+}
+
+// Helper: Pata picha ya tangazo (inashughulikia formats zote)
 function getListingPhoto(l) {
   if (!l) return null;
 
   // 1. `photos` (array ya strings au objects)
   if (Array.isArray(l.photos) && l.photos.length > 0) {
-    const first = l.photos[0];
-    if (typeof first === "string") return first;
-    if (typeof first === "object") {
-      return first.card || first.thumb || first.image_url || first.url || null;
-    }
+    const p = pickFirst(l.photos[0]);
+    if (p) return p;
   }
 
   // 2. `images` (array ya objects)
   if (Array.isArray(l.images) && l.images.length > 0) {
-    const first = l.images[0];
-    if (typeof first === "string") return first;
-    if (typeof first === "object") {
-      return first.card || first.thumb || first.image_url || first.url || null;
-    }
+    const p = pickFirst(l.images[0]);
+    if (p) return p;
   }
 
   // 3. `cover_image` / `imageUrl` / `image`
