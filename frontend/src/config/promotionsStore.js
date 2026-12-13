@@ -1,21 +1,20 @@
 // src/config/promotionsStore.js
 // ============================================================
-// promotionsStore.js — API-only
+// promotionsStore.js — API-only (v17)
 //
-// KANUNI FINAL v16:
-//  1. Boost → /listings/?is_boosted=true (CHUJA boost zilizoisha muda)
+// KANUNI:
+//  1. Boost → /listings/?is_boosted=true
 //  2. Leading → getPublicListings() filter isLeadingListing
-//  3. Advertised → /banners/ filter expiresAt > now NA active !== false
-//     - paused_by_admin inasomwa kutoka banner
-//     - expiresAt inasomwa kutoka banner
-//     - cancel (active=false) HAIONEKANI kwenye admin panel
+//  3. Advertised → /banners/ (admin anaona paused pia)
 //  4. Uhifadhi → /transactions/?type=RESERVATION
-//  5. Success Fee → IDADI ya mali zenye success fee
-//  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
-//  7. ID blacklist: LEGACY_LISTING_FEE_IDS = [10]
+//  5. Success Fee / Listing Fee → counts
 //
-// v16: Optimistic UI — pause/resume/cancel zinabadilisha cache PAPO HAPO,
-//      kisha background refresh inafanyika bila kuzuia UI.
+// ID KANUNI: kwa boost/leading/advertise, `id` inayotumwa kwa
+// backend ni LISTING ID (sio promotion pk). Backend _find_promotion
+// inatafuta kwa listing_id.
+//
+// OPTIMISTIC UI: pause/resume/cancel zinabadilisha cache papo hapo,
+// kisha background refresh bila kuzuia UI.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -31,15 +30,9 @@ const C_KEY = "sokomkononi_promotions_campaigns_v1";
 const A_EV = "sokomkononi:promotions-analytics-updated";
 const C_EV = "sokomkononi:campaigns-updated";
 
-// ============================================================
-// CUTOFF DATES
-// ============================================================
 const LISTING_FEE_CUTOFF = "2025-12-01T00:00:00Z";
 const SUCCESS_FEE_CUTOFF = "2025-12-01T00:00:00Z";
 
-// ============================================================
-// BLACKLIST
-// ============================================================
 const LEGACY_LISTING_FEE_IDS = [10];
 const LEGACY_SUCCESS_FEE_IDS = [];
 
@@ -87,14 +80,10 @@ function isLegacyStatus(item) {
   return LEGACY_STATUSES.includes(status);
 }
 
-// ============================================================
-// CUTOFF FILTER
-// ============================================================
 function isAfterCutoff(item, cutoffIso) {
   if (!cutoffIso) return true;
   const cutoff = new Date(cutoffIso).getTime();
   if (Number.isNaN(cutoff)) return true;
-
   const dateStr =
     item?.date ||
     item?.created_at ||
@@ -109,7 +98,6 @@ function isAfterCutoff(item, cutoffIso) {
     item?.updatedAt ||
     null;
   if (!dateStr) return true;
-
   const t = new Date(dateStr).getTime();
   if (Number.isNaN(t)) return true;
   return t >= cutoff;
@@ -133,14 +121,10 @@ function writeJson(key, ev, v) {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    // Storage blocked — puuza
-  }
+  } catch {}
   try {
     window.dispatchEvent(new Event(ev));
-  } catch {
-    // puuza
-  }
+  } catch {}
 }
 
 function asList(data) {
@@ -188,13 +172,6 @@ function normalizeType(v) {
   if (k === "SUCCESS_FEE" || k === "SUCCESSFEE") return "SUCCESS_FEE";
   if (k === "LISTING_FEE" || k === "LISTINGFEE") return "LISTING_FEE";
   return k;
-}
-
-function isFutureDate(v) {
-  if (!v) return false;
-  const t = new Date(v).getTime();
-  if (Number.isNaN(t)) return false;
-  return t > Date.now();
 }
 
 // ============================================================
@@ -292,7 +269,6 @@ function normListing(raw, index = 0) {
           raw.banner_type ||
           raw.type
       ) || null,
-    // BOOST
     isBoosted: Boolean(
       raw.isBoosted ||
         raw.is_boosted ||
@@ -307,7 +283,6 @@ function normListing(raw, index = 0) {
       raw.boostExpiresAt ||
       raw.listing?.boosted_until ||
       null,
-    // LEADING
     isLeading: Boolean(
       raw.isLeading ||
         raw.is_leading ||
@@ -329,7 +304,6 @@ function normListing(raw, index = 0) {
       raw.listing?.leading_until ||
       raw.listing?.leading_expires_at ||
       null,
-    // BANNER
     expiresAt:
       raw.expiresAt ||
       raw.expires_at ||
@@ -428,17 +402,11 @@ function _recalcTotalActive(counts) {
   return counts;
 }
 
-/**
- * Badilisha item moja kwenye cache papo hapo (bila fetch).
- * Inatumika kwa pause/resume — badge "PAUSED" inabadilika mara moja.
- */
 function _patchPromotionInCache(type, id, patch) {
   const cached = readJson(A_KEY, null);
   if (!cached || typeof cached !== "object") return null;
-
   const listKey = _TYPE_TO_LIST_KEY[type];
   if (!listKey || !Array.isArray(cached[listKey])) return cached;
-
   let found = false;
   cached[listKey] = cached[listKey].map((item) => {
     if (String(item.id) === String(id)) {
@@ -448,29 +416,21 @@ function _patchPromotionInCache(type, id, patch) {
     return item;
   });
   if (!found) return cached;
-
   writeJson(A_KEY, A_EV, cached);
   return cached;
 }
 
-/**
- * Ondoa item kwenye cache papo hapo (cancel/delete).
- * Inasasisha counts pia.
- */
 function _removePromotionFromCache(type, id) {
   const cached = readJson(A_KEY, null);
   if (!cached || typeof cached !== "object") return null;
-
   const listKey = _TYPE_TO_LIST_KEY[type];
   if (!listKey || !Array.isArray(cached[listKey])) return cached;
-
   const before = cached[listKey].length;
   cached[listKey] = cached[listKey].filter(
     (item) => String(item.id) !== String(id)
   );
   const removed = before - cached[listKey].length;
   if (removed <= 0) return cached;
-
   const countKey = _TYPE_TO_COUNT_KEY[type];
   if (countKey && cached.counts) {
     cached.counts[countKey] = Math.max(
@@ -479,7 +439,6 @@ function _removePromotionFromCache(type, id) {
     );
     _recalcTotalActive(cached.counts);
   }
-
   writeJson(A_KEY, A_EV, cached);
   return cached;
 }
@@ -516,9 +475,7 @@ async function _fetchBoosted() {
           return filtered.map(withPaused("boost_paused_by_admin"));
         }
       }
-    } catch {
-      // jaribu inayofuata
-    }
+    } catch {}
   }
   return [];
 }
@@ -528,29 +485,15 @@ async function _fetchLeading() {
     await mergeListingsFromApi({ page_size: 200, ordering: "-created_at" });
     const all = getPublicListings();
     const leading = all.filter(isLeadingListing);
-
-    if (typeof console !== "undefined") {
-      console.log(
-        "[Promotions] _fetchLeading total listings:",
-        all.length,
-        "leading:",
-        leading.length
-      );
-    }
-
     return leading
       .map((l, i) => normListing(l, i))
       .filter(Boolean)
       .map(withPaused("leading_paused_by_admin"));
-  } catch (err) {
-    if (typeof console !== "undefined") {
-      console.error("[Promotions] _fetchLeading error:", err);
-    }
+  } catch {
     return [];
   }
 }
 
-// ✅ chuja active=false (cancel), soma paused_by_admin
 async function _fetchAdvertised() {
   try {
     const bannersData = await api.get("/banners/?page_size=100");
@@ -559,7 +502,7 @@ async function _fetchAdvertised() {
 
     const now = Date.now();
 
-    // ✅ Chuja banners zilizofutwa (active=false) au zilizoisha muda
+    // Chuja cancelled (active=false) na expired
     const activeBanners = banners.filter((b) => {
       if (b.active === false) return false;
       const expiresAt =
@@ -572,37 +515,39 @@ async function _fetchAdvertised() {
 
     if (activeBanners.length === 0) return [];
 
-    // ✅ Tafuta listing ID kwa kila banner
-    const bannerListingIds = new Set(
-      activeBanners
-        .map((b) => {
-          const id = b.listingId || b.listing_id || b.listing?.id;
-          return id ? String(id) : null;
-        })
-        .filter(Boolean)
-    );
-    if (bannerListingIds.size === 0) return [];
+    // Map: listing_id -> banner (banner ya karibuni kwa listing hiyo)
+    const bannerByListingId = new Map();
+    for (const b of activeBanners) {
+      const lid = b.listingId || b.listing_id || b.listing?.id;
+      if (!lid) continue;
+      const key = String(lid);
+      const prev = bannerByListingId.get(key);
+      if (!prev || Number(b.id) > Number(prev.id)) {
+        bannerByListingId.set(key, b);
+      }
+    }
 
+    if (bannerByListingId.size === 0) return [];
+
+    // Fetch listings ili kupata title/category/seller_name
     const listingsData = await api.get("/listings/?page_size=200");
     const listings = asList(listingsData);
 
     return listings
-      .filter((l) => bannerListingIds.has(String(l.id)))
+      .filter((l) => bannerByListingId.has(String(l.id)))
       .map((l, i) => {
         const normalized = normListing(l, i);
         if (!normalized) return null;
 
-        const banner = activeBanners.find((bn) => {
-          const bnListingId = bn.listingId || bn.listing_id || bn.listing?.id;
-          return String(bnListingId) === String(l.id);
-        });
+        const banner = bannerByListingId.get(String(l.id));
 
         return {
           ...normalized,
-          // ✅ Banner ID ni muhimu kwa pause/resume/cancel (backend
-          // inatafuta kwa listing_id, lakini cache patch inahitaji id
-          // ya banner ili ku-match na analytics output).
-          id: banner?.id ?? normalized.id,
+          // ✅ id = LISTING ID (backend _find_promotion inatafuta
+          //    banner kwa listing_id)
+          id: normalized.id,
+          listingId: normalized.id,
+          bannerId: banner?.id ?? null,
           active: banner?.active !== false,
           paused_by_admin: banner?.paused_by_admin === true,
           promotionType: "ADVERTISEMENT",
@@ -636,9 +581,7 @@ async function _fetchReservations() {
       if (list.length > 0) {
         return normListingList(list, "RESERVATION", { excludeTest: true });
       }
-    } catch {
-      // jaribu inayofuata
-    }
+    } catch {}
   }
   return [];
 }
@@ -653,33 +596,16 @@ async function _fetchSuccessFeeCount() {
       const data = await api.get(url);
       const list = asList(data);
       if (list.length > 0) {
-        const filtered = list
+        return list
           .map((raw, i) => normListing(raw, i))
           .filter(Boolean)
           .filter((l) => !isTestData(l))
           .filter((l) => !isLegacyStatus(l))
           .filter((l) => isAfterCutoff(l, SUCCESS_FEE_CUTOFF))
-          .filter((l) => !LEGACY_SUCCESS_FEE_IDS.includes(Number(l.id)));
-
-        if (typeof console !== "undefined") {
-          console.log(
-            "[Promotions] _fetchSuccessFeeCount:",
-            url,
-            "total:", list.length,
-            "filtered:", filtered.length
-          );
-        }
-        return filtered.length;
+          .filter((l) => !LEGACY_SUCCESS_FEE_IDS.includes(Number(l.id)))
+          .length;
       }
-    } catch (err) {
-      if (typeof console !== "undefined") {
-        console.log(
-          "[Promotions] _fetchSuccessFeeCount error:",
-          url,
-          err?.message
-        );
-      }
-    }
+    } catch {}
   }
   return 0;
 }
@@ -694,34 +620,16 @@ async function _fetchListingFeeCount() {
       const data = await api.get(url);
       const list = asList(data);
       if (list.length > 0) {
-        const filtered = list
+        return list
           .map((raw, i) => normListing(raw, i))
           .filter(Boolean)
           .filter((l) => !isTestData(l))
           .filter((l) => !isLegacyStatus(l))
           .filter((l) => isAfterCutoff(l, LISTING_FEE_CUTOFF))
-          .filter((l) => !LEGACY_LISTING_FEE_IDS.includes(Number(l.id)));
-
-        if (typeof console !== "undefined") {
-          console.log(
-            "[Promotions] _fetchListingFeeCount:",
-            url,
-            "total:", list.length,
-            "filtered:", filtered.length,
-            "blacklist:", LEGACY_LISTING_FEE_IDS
-          );
-        }
-        return filtered.length;
+          .filter((l) => !LEGACY_LISTING_FEE_IDS.includes(Number(l.id)))
+          .length;
       }
-    } catch (err) {
-      if (typeof console !== "undefined") {
-        console.log(
-          "[Promotions] _fetchListingFeeCount error:",
-          url,
-          err?.message
-        );
-      }
-    }
+    } catch {}
   }
   return 0;
 }
@@ -747,24 +655,11 @@ async function _hydratePromoImpl() {
       _fetchListingFeeCount(),
     ]);
 
-    if (typeof console !== "undefined") {
-      console.log("[Promotions] results:", {
-        boosted: boosted.length,
-        leading: leading.length,
-        advertised: advertised.length,
-        reserved: reserved.length,
-        successFeeCount,
-        listingFeeCount,
-      });
-    }
-
     let campaignsCount = 0;
     try {
       const data = await promotionsApi.analytics();
       campaignsCount = Number(data?.counts?.campaigns) || 0;
-    } catch {
-      // puuza
-    }
+    } catch {}
 
     const merged = {
       ...EMPTY_ANALYTICS,
@@ -791,16 +686,9 @@ async function _hydratePromoImpl() {
       source: "api",
     };
 
-    if (typeof console !== "undefined") {
-      console.log("[Promotions] final counts:", merged.counts);
-    }
-
     writeJson(A_KEY, A_EV, merged);
     return { ok: true, data: merged };
   } catch (err) {
-    if (typeof console !== "undefined") {
-      console.error("[Promotions] hydrate error:", err);
-    }
     return { ok: false, error: err };
   }
 }
@@ -908,22 +796,13 @@ export async function toggleCampaignAsync(id) {
 // ============================================================
 // PROMOTION ADMIN ACTIONS — OPTIMISTIC UI
 // ============================================================
-// Kila action: (1) await API call, (2) patch cache PAPO HAPO ili UI
-// ibadilike mara moja, (3) background hydrate (bila await) ili data
-// kamili ipatikane baadaye. Hii inazuia mtumiaji kubofya mara nyingi.
-
 export async function pausePromotionAsync(type, id, reason = "") {
   if (!type || !id)
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.pause(type, id, reason);
-
-    // ✅ Papo hapo: badge "PAUSED" inaonekana
     _patchPromotionInCache(type, id, { paused_by_admin: true });
-
-    // ✅ Background refresh — HATUWAIT
     hydratePromotionsAnalyticsFromApi().catch(() => {});
-
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -935,12 +814,8 @@ export async function resumePromotionAsync(type, id, note = "") {
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.resume(type, id, note);
-
-    // ✅ Papo hapo: badge "PAUSED" inaondoka
     _patchPromotionInCache(type, id, { paused_by_admin: false });
-
     hydratePromotionsAnalyticsFromApi().catch(() => {});
-
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -957,12 +832,8 @@ export async function cancelPromotionAsync(
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.cancel(type, id, reason, refund);
-
-    // ✅ Papo hapo: card inaondoka kwenye list
     _removePromotionFromCache(type, id);
-
     hydratePromotionsAnalyticsFromApi().catch(() => {});
-
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
