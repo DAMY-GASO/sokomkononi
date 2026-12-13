@@ -1,16 +1,16 @@
 // ============================================================
 // notificationsStore.js — API-only via /api/notifications/
 //
-// Marekebisho (cache-first + merge + deletedSet guard):
-//  - NOTIFICATIONS_TTL_MS = dakika 1.
-//  - hydrateNotificationsFromApi: cache-first; 429 → cache.
-//  - MERGE (sio replace): server ni chanzo cha ukweli kwa status,
-//    lakini cache haifutwi isipokuwa zilizofutwa kwa kweli.
-//  - ✅ MUHIMU: `newFromServer` INAHESHIMU `deletedSet` — notification
-//    iliyofutwa HAIREJEI hata kama server bado inayo (pagination/filter).
-//  - Generation counter: hydration ya zamani haiwezi kuandika
-//    juu ya ile mpya.
-//  - remove/clear: cache inafutwa TU baada ya server kuthibitisha.
+// Marekebisho:
+//  - In-memory fallback kwa localStorage (Tracking Prevention,
+//    private mode, quota). UI inaonyesha data HATA kama
+//    localStorage imezuiwa.
+//  - write() daima inaita dispatchEvent(EV) — hata kama
+//    localStorage imeshindwa.
+//  - mergeCacheWithServer INAHESHIMU deletedSet kwenye
+//    newFromServer (fix "zinarudi zote").
+//  - Generation counter kwa hydration na unread.
+//  - Optimistic updates + rollback kwa markRead/markAllRead.
 // ============================================================
 import { useEffect, useState } from "react";
 import { notificationsApi } from "../api/notifications.js";
@@ -23,16 +23,46 @@ const HYDRATED_AT_KEY = "sokomkononi_notifications_at";
 const UNREAD_KEY = "sokomkononi_notifications_unread_v1";
 const EV = "sokomkononi:notifications-updated";
 
-const NOTIFICATIONS_TTL_MS = 60 * 1000; // dakika 1
+const NOTIFICATIONS_TTL_MS = 60 * 1000;
 const DELETED_MAX = 2000;
 
+// ============================================================
+// STORAGE — localStorage + in-memory fallback
+// ============================================================
+let _memoryCache = null;
+let _memoryUnread = {};
+let _memoryDeleted = null;
+let _memoryTimestamps = {};
+let _localStorageAvailable = null;
+
+function isLocalStorageAvailable() {
+  if (_localStorageAvailable !== null) return _localStorageAvailable;
+  if (typeof window === "undefined") return (_localStorageAvailable = false);
+  try {
+    const k = "__test_ls__";
+    window.localStorage.setItem(k, "1");
+    window.localStorage.removeItem(k);
+    _localStorageAvailable = true;
+  } catch {
+    _localStorageAvailable = false;
+    console.warn(
+      "[store] localStorage unavailable (Tracking Prevention?). Using in-memory cache."
+    );
+  }
+  return _localStorageAvailable;
+}
+
 function readTimestamp(key) {
+  if (_memoryTimestamps[key] != null) return _memoryTimestamps[key];
   if (typeof window === "undefined") return 0;
+  if (!isLocalStorageAvailable()) return 0;
   try { return Number(window.localStorage.getItem(key) || 0); }
   catch { return 0; }
 }
+
 function writeTimestamp(key) {
-  if (typeof window === "undefined") return;
+  _memoryTimestamps[key] = Date.now();
+  if (typeof window === "undefined" || !isLocalStorageAvailable()) return;
   try { window.localStorage.setItem(key, String(Date.now())); }
   catch { /* noop */ }
 }
@@ -41,17 +71,22 @@ function writeTimestamp(key) {
 // DELETED SET
 // ============================================================
 function readDeletedSet() {
-  if (typeof window === "undefined") return new Set();
+  if (_memoryDeleted !== null) return _memoryDeleted;
+  if (typeof window === "undefined") return (_memoryDeleted = new Set());
+  if (!isLocalStorageAvailable()) return (_memoryDeleted = new Set());
   try {
     const raw = window.localStorage.getItem(DELETED_KEY);
-    if (!raw) return new Set();
+    if (!raw) return (_memoryDeleted = new Set());
     const p = JSON.parse(raw);
-    return new Set(Array.isArray(p) ? p.map(String) : []);
-  } catch { return new Set(); }
+    return (_memoryDeleted = new Set(Array.isArray(p) ? p.map(String) : []));
+  } catch {
+    return (_memoryDeleted = new Set());
+  }
 }
 
 function writeDeletedSet(set) {
-  if (typeof window === "undefined") return;
+  _memoryDeleted = set;
+  if (typeof window === "undefined" || !isLocalStorageAvailable()) return;
   try {
     window.localStorage.setItem(
       DELETED_KEY,
@@ -181,37 +216,42 @@ const TYPE_TO_TARGET = {
 };
 
 // ============================================================
-// STORAGE
+// STORAGE — read/write
 // ============================================================
 function read() {
-  if (typeof window === "undefined") return [];
+  if (_memoryCache !== null) return _memoryCache;
+  if (typeof window === "undefined") return (_memoryCache = []);
+  if (!isLocalStorageAvailable()) return (_memoryCache = []);
   try {
     const raw = window.localStorage.getItem(KEY);
-    if (!raw) return [];
+    if (!raw) return (_memoryCache = []);
     const p = JSON.parse(raw);
-    return Array.isArray(p) ? p : [];
+    return (_memoryCache = Array.isArray(p) ? p : []);
   } catch {
-    return [];
+    return (_memoryCache = []);
   }
 }
 
 function write(list) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(list));
-  } catch (e) {
-    console.warn("[store] localStorage write failed (quota?):", e);
-    if (Array.isArray(list) && list.length > 100) {
-      try {
-        window.localStorage.setItem(KEY, JSON.stringify(list.slice(0, 100)));
-      } catch {
-        return;
+  _memoryCache = list;
+
+  if (typeof window !== "undefined" && isLocalStorageAvailable()) {
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify(list));
+    } catch (e) {
+      console.warn("[store] localStorage write failed:", e);
+      if (Array.isArray(list) && list.length > 100) {
+        try {
+          window.localStorage.setItem(KEY, JSON.stringify(list.slice(0, 100)));
+        } catch { /* noop */ }
       }
-    } else {
-      return;
     }
   }
-  window.dispatchEvent(new Event(EV));
+
+  // Daima dispatch event — memory cache imesasishwa.
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(EV));
+  }
 }
 
 function sortNewest(list) {
@@ -225,10 +265,6 @@ function sortNewest(list) {
   });
 }
 
-/**
- * Dedupe kwa `id` — kama kuna entries mbili zenye id moja,
- * chukua ile ya mwisho (yenye data mpya zaidi).
- */
 function dedupeById(list) {
   const map = new Map();
   for (const n of list) {
@@ -264,33 +300,17 @@ function norm(raw) {
 // ============================================================
 // MERGE LOGIC
 // ============================================================
-/**
- * Unganisha cache na server.
- *
- * Kanuni:
- *   - Server ni chanzo cha ukweli KWA STATUS (read/readAt/body n.k.)
- *     kwa kila notification iliyopo kwenye server.
- *   - Cache entries ambazo HAZIPO kwenye server (mfano pagination
- *     imepunguza) ZINABAKI — hazifutwi.
- *   - Zilizofutwa (`deletedSet`) zinaondolewa KUTOKA CACHE NA SERVER.
- *     Hii ni muhimu: notification iliyofutwa hairejei hata kama
- *     server bado inayo (pagination, cache stale, n.k.).
- *   - Dedupe kwa id.
- */
 function mergeCacheWithServer(cache, serverNorm, deletedSet) {
   const serverById = new Map(
     serverNorm.map((n) => [String(n.id), n])
   );
 
-  // Cache entries: kama ipo kwenye server, tumia server (authoritative);
-  // vinginevyo baki na cache. Heshimu deletedSet.
   const mergedFromCache = cache
     .filter((n) => n && n.id != null)
     .filter((n) => !deletedSet.has(String(n.id)))
     .map((n) => serverById.get(String(n.id)) || n);
 
-  // ✅ MUHIMU: server entries ambazo hazipo kwenye cache — ongeza,
-  // LAKINI heshimu deletedSet. Notification iliyofutwa HAIRUDI.
+  // ✅ MUHIMU: heshimu deletedSet hapa pia.
   const cacheIds = new Set(
     cache
       .filter((n) => n && n.id != null)
@@ -306,13 +326,12 @@ function mergeCacheWithServer(cache, serverNorm, deletedSet) {
 }
 
 // ============================================================
-// HYDRATE — cache-first + merge + generation guard
+// HYDRATE
 // ============================================================
 let _notificationsHydratePromise = null;
 let _hydrateGeneration = 0;
 
 export async function hydrateNotificationsFromApi({ force = false } = {}) {
-  // Cache-first: kama tumeshahydrate dakika 1 zilizopita, usipige API.
   if (!force) {
     const lastAt = readTimestamp(HYDRATED_AT_KEY);
     const existing = read();
@@ -327,12 +346,9 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
 
   _notificationsHydratePromise = (async () => {
     try {
-      // Omba page_size kubwa ili kupunguza uwezekano wa pagination
-      // kupunguza matokeo ya server.
       const data = await notificationsApi.list({ page_size: 500 });
       const rawList = Array.isArray(data) ? data : data?.results || [];
 
-      // Kinga: hydration nyingine imeanza wakati tunasubiri API.
       if (myGen !== _hydrateGeneration) {
         return { ok: false, stale: true };
       }
@@ -343,7 +359,6 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
         .filter(Boolean)
         .filter((n) => !deleted.has(String(n.id)));
 
-      // ✅ MERGE badala ya replace.
       const cache = read();
       const merged = mergeCacheWithServer(cache, serverNorm, deleted);
 
@@ -367,19 +382,28 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
 }
 
 // ============================================================
-// SERVER UNREAD COUNT (admin bell)
+// SERVER UNREAD COUNT
 // ============================================================
 let _adminSubs = 0;
 let _unreadGeneration = 0;
 
 function readServerUnread() {
-  if (typeof window === "undefined") return {};
+  if (typeof window === "undefined") return _memoryUnread || {};
+  if (!isLocalStorageAvailable()) return _memoryUnread || {};
   try {
     const p = JSON.parse(window.localStorage.getItem(UNREAD_KEY) || "{}");
-    return p && typeof p === "object" ? p : {};
+    return (p && typeof p === "object") ? p : (_memoryUnread || {});
   } catch {
-    return {};
+    return _memoryUnread || {};
   }
+}
+
+function writeServerUnread(value) {
+  _memoryUnread = value;
+  if (typeof window === "undefined" || !isLocalStorageAvailable()) return;
+  try {
+    window.localStorage.setItem(UNREAD_KEY, JSON.stringify(value));
+  } catch { /* noop */ }
 }
 
 export async function refreshUnreadCounts() {
@@ -392,7 +416,7 @@ export async function refreshUnreadCounts() {
     if (!Number.isFinite(n)) return;
     const cur = readServerUnread();
     if (cur.admin === n) return;
-    window.localStorage.setItem(UNREAD_KEY, JSON.stringify({ ...cur, admin: n }));
+    writeServerUnread({ ...cur, admin: n });
     window.dispatchEvent(new Event(EV));
   } catch {
     /* noop */
@@ -421,7 +445,6 @@ export function getUnreadCount(audience) {
 // MUTATIONS
 // ============================================================
 export async function markNotificationReadAsync(id) {
-  // Optimistic: sasisha UI mara moja, rudisha kama server imeshindwa.
   const before = read();
   const beforeMatch = before.find((n) => String(n.id) === String(id));
   const wasRead = beforeMatch?.read;
@@ -440,7 +463,6 @@ export async function markNotificationReadAsync(id) {
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
-    // Rudisha hali ya awali.
     if (beforeMatch) {
       write(
         read().map((n) =>
@@ -458,7 +480,6 @@ export async function markAllNotificationsReadAsync(audience) {
   const target =
     audience === "admin" ? "admin" : audience === "user" ? "user" : null;
 
-  // Optimistic
   const before = read();
   const now = new Date().toISOString();
   write(
@@ -478,45 +499,28 @@ export async function markAllNotificationsReadAsync(audience) {
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
-    // Rudisha hali ya awali.
     write(before);
     return { ok: false, error: err };
   }
 }
 
-/**
- * Futa notification moja.
- *
- * Cache inafutwa TU baada ya server kuthibitisha — hii inazuia
- * "inarudi" baada ya hydration ijayo kama server ilishindwa.
- */
 export async function removeNotificationAsync(id) {
   try {
     await notificationsApi.hardRemove(id);
-    // Server imethibitisha — sasa futa cache na markDeleted.
     markDeleted(id);
     write(read().filter((n) => String(n.id) !== String(id)));
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
-    // Server imeshindwa — USIFUTE cache. Notification inabaki.
     return { ok: false, error: err };
   }
 }
 
-/**
- * Futa notifications zote za audience fulani.
- *
- * Cache inafutwa TU baada ya server kuthibitisha.
- * Baada ya kufanikiwa, `deletedSet` inasafishwa kwa zile zilizofutwa
- * (hazitakuja tena kutoka server kwa kuwa server imezifuta).
- */
 export async function clearNotificationsAsync(audience) {
   const target = audience || "user";
 
   try {
     await notificationsApi.hardRemoveAll({ audience: target });
-    // Server imethibitisha — sasa futa cache.
     const toDelete = read().filter((n) =>
       target === "user" ? n.audience !== "admin" : n.audience === target
     );
@@ -531,7 +535,6 @@ export async function clearNotificationsAsync(audience) {
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
-    // Server imeshindwa — USIFUTE cache.
     return { ok: false, error: err };
   }
 }
@@ -574,7 +577,7 @@ export async function notifyAdminAboutDeletion(listing) {
 }
 
 // ============================================================
-// POLLING (shared timer)
+// POLLING
 // ============================================================
 const POLL_MS = 60000;
 let _pollSubs = 0;
@@ -613,7 +616,6 @@ export function useNotifications(audience, enabled = true) {
     if (!enabled) return undefined;
     if (audience === "admin") _adminSubs += 1;
 
-    // Sasisha state mara moja mwanzoni (kama cache ilibadilika nje).
     setAll(read());
     setServerUnread(readServerUnread());
 
@@ -621,7 +623,6 @@ export function useNotifications(audience, enabled = true) {
     refreshUnreadCounts();
     startPolling();
 
-    // ✅ Kinga: usisasishe state kama hakuna mabadiliko halisi.
     let lastJson = JSON.stringify(read());
     const sync = () => {
       const current = read();
@@ -690,11 +691,9 @@ const BUYER_ONLY_TYPES = new Set(["WAITING_LIST_JOINED"]);
 export function resolveNotificationSide(notif) {
   if (!notif) return "both";
 
-  // Backend inarudisha `effective_side` — ndiyo chanzo kimoja cha ukweli.
   const eff = notif.effectiveSide;
   if (eff === "buyer" || eff === "seller" || eff === "both") return eff;
 
-  // Fallback kwa data ya zamani (cache isiyo na effective_side)
   if (notif.side === "buyer" || notif.side === "seller") return notif.side;
 
   const rawType = String(notif.rawType || notif.type || "").toUpperCase();
