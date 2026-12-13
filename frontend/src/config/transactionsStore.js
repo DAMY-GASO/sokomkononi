@@ -44,10 +44,15 @@ function normalizeStatus(raw) {
 
 // Lifecycle (transactionsApi.mine) pekee: "inspection" = inspecting,
 // "active" = reserved_paid. (Parity na mobile — Recent Activity doc.)
+// FIX: usitumie normalizeStatus() hapa — iligeuza "expired" -> "cancelled",
+// "rejected" -> "failed" na (kwa payment_status) "paid" -> "completed",
+// hivyo hali halisi za lifecycle (expired, disputed...) zilipotea.
 function normalizeLifecycleStatus(raw) {
-  const s = normalizeStatus(raw);
+  const s = String(raw || "").toLowerCase().trim();
+  if (!s) return "pending";
   if (s === "inspection") return "inspecting";
   if (s === "active") return "reserved_paid";
+  if (s === "canceled") return "cancelled";
   return s;
 }
 
@@ -202,7 +207,7 @@ function normalizeTransactionRow(raw) {
       raw.success_fee_amount ??
       raw.price
   );
-  const status = normalizeLifecycleStatus(raw.status ?? raw.payment_status);
+  const status = normalizeLifecycleStatus(raw.status);
   const type = normalizeType(raw.transaction_type ?? raw.type);
 
   return {
@@ -285,7 +290,28 @@ async function _hydrateTxImpl() {
   const normalizedFinance = financeList
     .map(normalizeMyTransaction)
     .filter(Boolean);
-  const normalizedTx = txList.map(normalizeTransactionRow).filter(Boolean);
+  const normalizedTxAll = txList.map(normalizeTransactionRow).filter(Boolean);
+
+  // FIX: muamala mmoja wa deal (mauzo/ununuzi) unaweza kuja kutoka vyanzo
+  // vyote viwili (finance na lifecycle) na kuhesabiwa mara mbili. Kama
+  // muamala uliokamilika upo tayari kwenye finance (aina sale/purchase), acha
+  // ule wa finance na uondoe wa lifecycle. Hali zinazoendelea (reserved,
+  // inspecting...) haziguswi: zinahitajika na vitendo vya lifecycle.
+  const _financeDealKeys = new Set();
+  normalizedFinance.forEach((t) => {
+    const id = String(t.rawId ?? t.id ?? "");
+    if ((t.type === "sale" || t.type === "purchase") && id) {
+      _financeDealKeys.add(`id:${id}`);
+    }
+    if (/^TXN-\d+$/.test(String(t.ref || ""))) _financeDealKeys.add(`ref:${t.ref}`);
+  });
+  const normalizedTx = normalizedTxAll.filter((t) => {
+    if (t.status !== "completed") return true;
+    const id = String(t.rawId ?? t.id ?? "");
+    return !(
+      _financeDealKeys.has(`id:${id}`) || _financeDealKeys.has(`ref:${t.ref}`)
+    );
+  });
 
   // Prefix keys so finance txn #5 and deal txn #5 stay distinct.
   const byId = new Map();
@@ -414,6 +440,10 @@ function _stripPrefix(id) {
   return s;
 }
 
+// Kwa API: toa prefix ya hydration ("tx_7" -> "7"). Bila hii, URL ingekuwa
+// /transactions/tx_7/... (404) kama UI itapitisha id ya cache.
+const _apiId = (id) => _stripPrefix(id);
+
 function _findTx(id) {
   if (id == null) return null;
   const key = _stripPrefix(id);
@@ -466,7 +496,6 @@ function _upsertTx(tx) {
 }
 
 async function _mutate({ id, patch, apiCall }) {
-  const previous = readFromStorage();
   const current = _findTx(id);
   // Optimistic update tu kama muamala upo kwenye cache; si sharti.
   // (Awali: "Transaction not found" ilirudi bila kuita seva.)
@@ -479,7 +508,9 @@ async function _mutate({ id, patch, apiCall }) {
     if (normalized && normalized.id != null) _upsertTx(normalized);
     return { ok: true, transaction: normalized || current };
   } catch (err) {
-    saveTransactions(previous);
+    // FIX: rudisha muamala huu tu. Awali cache NZIMA ilirudishwa kwa nakala
+    // ya zamani, ikifuta masasisho mengine (hydrate/poll) yaliyotokea kati.
+    if (current) _upsertTx(current);
     return { ok: false, error: err };
   }
 }
@@ -507,7 +538,7 @@ export async function createReservationAsync(id, durationHours = 48) {
     return { ok: false, error: new Error("Transaction not found") };
   }
   try {
-    const raw = await _txApi.createReservation(id, durationHours);
+    const raw = await _txApi.createReservation(_apiId(id), durationHours);
     const isPaid =
       String(raw?.payment_status || "").toUpperCase() === "PAID" ||
       String(raw?.status || "").toUpperCase() === "ACTIVE";
@@ -546,7 +577,7 @@ export async function payReservationAsync(id, opts = {}) {
     });
   }
   try {
-    const raw = await _txApi.payReservation(id, {
+    const raw = await _txApi.payReservation(_apiId(id), {
       payment_reference: opts.paymentReference || undefined,
       payment_method: opts.paymentMethod || undefined,
       phone: opts.phone || undefined,
@@ -579,7 +610,7 @@ export async function pollReservationStatusAsync(id, { attempts = 15, intervalMs
   for (let i = 0; i < attempts; i++) {
     await new Promise((r) => setTimeout(r, intervalMs));
     try {
-      const raw = await _txApi.detail(id);
+      const raw = await _txApi.detail(_apiId(id));
       const tx = normalizeTransactionRow(raw) || normalizeMyTransaction(raw);
       if (!tx) continue;
       _upsertTx(tx);
@@ -600,7 +631,7 @@ export async function startInspectionAsync(id, durationHours = 24) {
   return _mutate({
     id,
     patch: { status: TX_STATUS.INSPECTING, inspectionHours: durationHours, inspectionStartedAt: new Date().toISOString() },
-    apiCall: () => _txApi.startInspection(id, durationHours),
+    apiCall: () => _txApi.startInspection(_apiId(id), durationHours),
   });
 }
 
@@ -624,7 +655,7 @@ export async function submitDecisionAsync(id, { buyerDecision, buyerDecisionNote
   return _mutate({
     id,
     patch: { status: newStatus, buyerDecision: apiValue, buyerDecisionNote },
-    apiCall: () => _txApi.submitDecision(id, { buyer_decision: apiValue, buyer_decision_note: buyerDecisionNote }),
+    apiCall: () => _txApi.submitDecision(_apiId(id), { buyer_decision: apiValue, buyer_decision_note: buyerDecisionNote }),
   });
 }
 
@@ -633,7 +664,7 @@ export async function uploadFinalPaymentAsync(id, { finalPaymentProof, finalPaym
   return _mutate({
     id,
     patch: { status: TX_STATUS.AWAITING_CONFIRMATION, finalPaymentReference, finalPaymentUploadedAt: new Date().toISOString() },
-    apiCall: () => _txApi.uploadFinalPayment(id, { final_payment_proof: finalPaymentProof, final_payment_reference: finalPaymentReference }),
+    apiCall: () => _txApi.uploadFinalPayment(_apiId(id), { final_payment_proof: finalPaymentProof, final_payment_reference: finalPaymentReference }),
   });
 }
 
@@ -641,7 +672,7 @@ export async function confirmPaymentAsync(id, confirmationNote = "") {
   return _mutate({
     id,
     patch: { status: TX_STATUS.COMPLETED, confirmationNote, confirmedAt: new Date().toISOString() },
-    apiCall: () => _txApi.confirmPayment(id, confirmationNote),
+    apiCall: () => _txApi.confirmPayment(_apiId(id), confirmationNote),
   });
 }
 
@@ -649,7 +680,48 @@ export async function cancelTransactionAsync(id, cancellationReason = "") {
   return _mutate({
     id,
     patch: { status: TX_STATUS.CANCELLED, cancellationReason, cancelledAt: new Date().toISOString() },
-    apiCall: () => _txApi.cancel(id, cancellationReason),
+    apiCall: () => _txApi.cancel(_apiId(id), cancellationReason),
+  });
+}
+
+// ── Vitendo ambavyo API ilikuwa nayo lakini store haikuwa na wrapper ──
+export async function rejectPaymentProofAsync(id, reason = "") {
+  return _mutate({
+    id,
+    patch: {},
+    apiCall: () => _txApi.rejectPaymentProof(_apiId(id), reason),
+  });
+}
+
+export async function appealTransactionAsync(id, reason = "") {
+  return _mutate({
+    id,
+    patch: {},
+    apiCall: () => _txApi.appeal(_apiId(id), reason),
+  });
+}
+
+export async function removeReservationAsync(id) {
+  return _mutate({
+    id,
+    patch: {},
+    apiCall: () => _txApi.removeReservation(_apiId(id)),
+  });
+}
+
+export async function expireReservationAsync(id) {
+  return _mutate({
+    id,
+    patch: {},
+    apiCall: () => _txApi.expireReservation(_apiId(id)),
+  });
+}
+
+export async function expireInspectionAsync(id) {
+  return _mutate({
+    id,
+    patch: {},
+    apiCall: () => _txApi.expireInspection(_apiId(id)),
   });
 }
 
@@ -683,7 +755,7 @@ export function getDealTranscript(dealId, currentUserId = null, lang = "sw") {
 export async function extendReservationAsync(id, additionalHours, opts = {}) {
   if (!id) return { ok: false, error: new Error("Transaction id is required") };
   try {
-    const raw = await _txApi.extendReservation(id, additionalHours, {
+    const raw = await _txApi.extendReservation(_apiId(id), additionalHours, {
       payment_reference: opts.paymentReference || undefined,
       payment_method: opts.paymentMethod || undefined,
       phone: opts.phone || undefined,
@@ -716,7 +788,7 @@ export async function pollExtensionAsync(
   for (let i = 0; i < attempts; i++) {
     await new Promise((r) => setTimeout(r, intervalMs));
     try {
-      const raw = await _txApi.detail(id);
+      const raw = await _txApi.detail(_apiId(id));
       const exp = raw?.reservation?.expires_at;
       if (exp && new Date(exp).getTime() > before) {
         return { ok: true, expiresAt: exp };

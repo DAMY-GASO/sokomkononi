@@ -36,7 +36,6 @@ import { useLanguage } from "../context/LanguageContext.jsx";
 import { useAuth } from "../config/authStore.js";
 import {
   checkCredit,
-  consumeCreditAsync,
   hydrateUserCreditsFromApi,
 } from "../config/userCreditsStore.js";
 import { useActiveBundles } from "../config/bundlesStore.js";
@@ -193,13 +192,42 @@ export default function MyTransactionsPage() {
   // Filter: completed pekee
   // ═══════════════════════════════════════════════════════════
   
-  const completedTx = useMemo(
-    () =>
-      transactions.filter(
-        (tr) => tr.status === "completed" && Number(tr.amount || 0) > 0
-      ),
-    [transactions]
-  );
+  const completedTx = useMemo(() => {
+    const me = String(user?.id ?? "");
+    const rows = [];
+    const seenDealRefs = new Set();
+
+    // Ruhusu mstari wa finance kushinda ule wa lifecycle kwa muamala ule ule.
+    const ordered = [...transactions].sort(
+      (a, b) => (a.origin === "finance" ? 0 : 1) - (b.origin === "finance" ? 0 : 1)
+    );
+
+    for (const tr of ordered) {
+      if (tr.status !== "completed" || !(Number(tr.amount || 0) > 0)) continue;
+
+      let row = tr;
+      // Muamala wa deal kutoka lifecycle hauna aina ya mauzo/ununuzi:
+      // itambue kwa nafasi ya mtumiaji (muuzaji = sale, vinginevyo purchase).
+      if (tr.origin === "transactions" && (!tr.type || tr.type === "other")) {
+        row = {
+          ...tr,
+          type: String(tr.sellerId ?? "") === me ? "sale" : "purchase",
+        };
+      }
+
+      // Muamala mmoja (TXN-<id>) usihesabiwe mara mbili.
+      if (
+        (row.type === "sale" || row.type === "purchase") &&
+        /^TXN-\d+$/.test(String(row.ref || ""))
+      ) {
+        if (seenDealRefs.has(row.ref)) continue;
+        seenDealRefs.add(row.ref);
+      }
+      rows.push(row);
+    }
+
+    return rows.sort((a, b) => new Date(b.at) - new Date(a.at));
+  }, [transactions, user?.id]);
 
   // ═══════════════════════════════════════════════════════════
   // Period filter
@@ -230,6 +258,7 @@ export default function MyTransactionsPage() {
     { key: "advertisement", label: t("Matangazo", "Ads") },
     { key: "reservation", label: t("Uhifadhi", "Reservation") },
     { key: "sale", label: t("Mauzo", "Sales") },
+    { key: "purchase", label: t("Ununuzi", "Purchase") },
     { key: "bundle_purchase", label: t("Vifurushi", "Bundles") },
     { key: "success_fee", label: t("Ada ya Mafanikio", "Success Fee") },
   ];
@@ -338,12 +367,16 @@ export default function MyTransactionsPage() {
         period: per,
         status: "pending",
         feeAmount: feeAmount,
-        paidWith: hasCredit ? "credit" : isFree ? "free" : "cash",
+        paidWith: override?.useCredit ? "credit" : isFree ? "free" : "cash",
       });
     }
 
     try {
-      const path = `/finance/success-fee/download/?format=${fmt}&period=${per}`;
+      // useCredit: seva inakata credit BAADA ya faili kutengenezwa.
+      const useCredit = !!override?.useCredit;
+      const path =
+        `/finance/success-fee/download/?format=${fmt}&period=${per}` +
+        (useCredit ? "&use_credit=1" : "");
       let blob;
       try {
         blob = await downloadFile(path);
@@ -358,6 +391,14 @@ export default function MyTransactionsPage() {
             status: "failed",
             error: err?.message || "Download failed",
           });
+        }
+
+        if (err?.status === 402 && err?.data?.code === "insufficient_credits") {
+          reportError(
+            t("Hakuna success credit ya kutosha.", "No success credit available.")
+          );
+          setDownloading(false);
+          return "insufficient_credits";
         }
 
         if (err?.status === 402) {
@@ -375,7 +416,7 @@ export default function MyTransactionsPage() {
           );
         }
         setDownloading(false);
-        return;
+        return false;
       }
 
       const downloadUrl = window.URL.createObjectURL(blob);
@@ -401,6 +442,11 @@ export default function MyTransactionsPage() {
       setShowFeePayModal(false);
       setPendingBundlePurchase(null);
       setDownloading(false);
+      // Credit imekatwa na seva; sasisha salio.
+      if (useCredit) {
+        hydrateUserCreditsFromApi(user?.id, { force: true }).catch(() => {});
+      }
+      return true;
     } catch (err) {
       if (entry) {
         updateDownloadEntry(entry.id, {
@@ -418,6 +464,7 @@ export default function MyTransactionsPage() {
           t("Download imeshindikana. Jaribu tena.", "Download failed. Try again.")
       );
       setDownloading(false);
+      return false;
     }
   };
 
@@ -428,35 +475,16 @@ export default function MyTransactionsPage() {
     }
 
     if (hasCredit) {
-      try {
-        const res = await consumeCreditAsync(user?.id, "success", 1, "transactions_report");
-        if (res.success || res.ok) {
-          await performDownload();
-          return;
-        } else {
-          setFeeError(
-            t(
-              "Imeshindwa kutumia credit. Jaribu tena.",
-              "Failed to use credit. Try again."
-            )
-          );
-          setShowDownloadModal(false);
-          setFeePayStage("select");
-          setFeePayError("");
-          setShowFeePayModal(true);
-          return;
-        }
-      } catch (err) {
-        setFeeError(
-          err?.message ||
-            t("Imeshindwa kutumia credit.", "Failed to use credit.")
-        );
+      // Credit inakatwa na seva baada ya faili kutengenezwa. Ikishindwa,
+      // credit HAIJAKATWA.
+      const res = await performDownload(null, { useCredit: true });
+      if (res === "insufficient_credits") {
         setShowDownloadModal(false);
         setFeePayStage("select");
         setFeePayError("");
         setShowFeePayModal(true);
-        return;
       }
+      return;
     }
 
     setShowDownloadModal(false);
@@ -466,25 +494,8 @@ export default function MyTransactionsPage() {
   };
 
   const handleCreditDownload = async () => {
-    setDownloading(true);
     setFeeError("");
-    try {
-      const res = await consumeCreditAsync(user?.id, "success", 1, "transactions_report");
-      if (!res.success && !res.ok) {
-        setFeeError(
-          t(
-            "Hakuna success credit ya kutosha.",
-            "No success credit available."
-          )
-        );
-        setDownloading(false);
-        return;
-      }
-      await performDownload();
-    } catch (err) {
-      setFeeError(err?.message || t("Imeshindikana.", "Failed."));
-      setDownloading(false);
-    }
+    await performDownload(null, { useCredit: true });
   };
 
   // ═══════════════════════════════════════════════════════════
@@ -615,14 +626,13 @@ export default function MyTransactionsPage() {
         setBundleLoading(false);
         return;
       }
-      const res = await consumeCreditAsync(user?.id, "success", 1, "transactions_report");
-      if (res.success || res.ok) {
-        await performDownload();
-      } else {
+      // Credit imeshaingia: pakua; seva inakata credit baada ya faili kutengenezwa.
+      const ok = await performDownload(null, { useCredit: true });
+      if (ok !== true) {
         setBundleError(
           t(
-            "Imeshindwa kutumia credit. Jaribu tena.",
-            "Failed to use credit. Try again."
+            "Download imeshindikana. Credit haijakatwa; jaribu tena.",
+            "Download failed. Your credit was not deducted; try again."
           )
         );
       }
