@@ -513,18 +513,19 @@ async function _fetchAdvertised() {
           return String(bnListingId) === String(l.id);
         });
 
-        return {
-          ...normalized,
-          active: banner?.active !== false,
-          paused_by_admin: banner?.paused_by_admin === true,
-          expiresAt:
-            banner?.expiresAt ||
-            banner?.expires_at ||
-            banner?.end_date ||
-            banner?.expiry_date ||
-            normalized.expiresAt ||
-            null,
-        };
+    return {
+  ...normalized,
+  active: banner?.active !== false,
+  paused_by_admin: banner?.paused_by_admin === true,
+  promotionType: "ADVERTISEMENT",  // ✅ ongeza hii kwa usalama
+  expiresAt:
+    banner?.expiresAt ||
+    banner?.expires_at ||
+    banner?.end_date ||
+    banner?.expiry_date ||
+    normalized.expiresAt ||
+    null,
+};
       })
       .filter(Boolean)
       .filter((l) => !isTestData(l));
