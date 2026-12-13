@@ -2,15 +2,13 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL v11:
-//  1. Boost → /listings/?is_boosted=true
+// KANUNI FINAL v12:
+//  1. Boost → /listings/?is_boosted=true (CHUJA boost zilizoisha muda)
 //  2. Leading → getPublicListings() filter isLeadingListing
-//     (sawa na landing page — inasoma leadingExpiresAt)
 //  3. Advertised → /banners/ filter expiresAt > now
 //  4. Uhifadhi → /transactions/?type=RESERVATION
 //  5. Success Fee → IDADI ya mali zenye success fee
 //  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
-//     (filter: test data + ID blacklist + cutoff)
 //  7. ID blacklist: LEGACY_LISTING_FEE_IDS = [10]
 // ============================================================
 import { useEffect, useState } from "react";
@@ -412,14 +410,21 @@ async function _fetchBoosted() {
     "/listings/?is_boosted=1&page_size=100&ordering=-created_at",
     "/listings/?boosted=true&page_size=100&ordering=-created_at",
   ];
+  const now = Date.now();
   for (const url of candidates) {
     try {
       const data = await api.get(url);
       const list = asList(data);
       if (list.length > 0) {
-        const filtered = normListingList(list, null, { excludeTest: true }).filter(
-          (l) => l.isBoosted || l.boostedUntil
-        );
+        const filtered = normListingList(list, null, { excludeTest: true })
+          .filter((l) => l.isBoosted || l.boostedUntil)
+          // ✅ Chuja boost zilizoisha muda — zisihesabiwe kama "zipo"
+          .filter((l) => {
+            if (!l.boostedUntil) return false;
+            const until = new Date(l.boostedUntil).getTime();
+            if (Number.isNaN(until)) return false;
+            return until > now;
+          });
         if (filtered.length > 0) {
           return filtered.map(withPaused("boost_paused_by_admin"));
         }

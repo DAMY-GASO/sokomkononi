@@ -335,14 +335,14 @@ function PromotionCard({
             disabled={isBusy}
             style={{ color: COLORS.rust, borderColor: COLORS.sandLine }}
             className="flex items-center justify-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-md border disabled:opacity-50 disabled:cursor-not-allowed"
-            title={t("Futa (na refund)", "Cancel (with refund)")}
+            title={t("Futa (na refund)", "Delete (with refund)")}
           >
             {isBusy ? (
               <Loader2 size={12} className="animate-spin" />
             ) : (
               <Trash2 size={12} />
             )}
-            {t("Futa", "Cancel")}
+            {t("Futa", "Delete")}
           </button>
         </div>
       )}
@@ -750,7 +750,7 @@ function ConfirmActionModal({
           <h3 className="text-lg font-bold text-primary">
             {isPause && t("Simamisha Promotion?", "Pause Promotion?")}
             {isResume && t("Washa Promotion?", "Resume Promotion?")}
-            {isCancel && t("Futa Promotion?", "Cancel Promotion?")}
+            {isCancel && t("Futa Promotion?", "Delete Promotion?")}
           </h3>
           <p className="text-sm text-secondary mt-2 break-words">
             {safeStr(action.title)}
@@ -832,7 +832,7 @@ function ConfirmActionModal({
                 {isCancel && <Trash2 size={14} />}
                 {isPause && t("Simamisha", "Pause")}
                 {isResume && t("Washa", "Resume")}
-                {isCancel && t("Futa", "Cancel")}
+                {isCancel && t("Futa", "Delete")}
               </>
             )}
           </button>
@@ -1094,8 +1094,8 @@ export default function PromotionsSection() {
           icon={Rocket}
           title={t("Hakuna Boosted Listings", "No Boosted Listings")}
           subtitle={t(
-            "Mali zenye boost zitaonekana hapa.",
-            "Boosted listings will appear here."
+            "Mali zenye boost hai zitaonekana hapa.",
+            "Boosted listings with active boost will appear here."
           )}
         />
       ) : (
