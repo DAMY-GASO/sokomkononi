@@ -2,12 +2,13 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL v14:
+// KANUNI FINAL v15:
 //  1. Boost → /listings/?is_boosted=true (CHUJA boost zilizoisha muda)
 //  2. Leading → getPublicListings() filter isLeadingListing
-//  3. Advertised → /banners/ filter expiresAt > now (ACHA active=false)
+//  3. Advertised → /banners/ filter expiresAt > now NA active !== false
 //     - paused_by_admin inasomwa kutoka banner
 //     - expiresAt inasomwa kutoka banner
+//     - cancel (active=false) HAIONEKANI kwenye admin panel
 //  4. Uhifadhi → /transactions/?type=RESERVATION
 //  5. Success Fee → IDADI ya mali zenye success fee
 //  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
@@ -270,7 +271,6 @@ function normListing(raw, index = 0) {
     paused_by_admin: Boolean(
       raw.paused_by_admin || raw.pausedByAdmin || raw.listing?.paused_by_admin
     ),
-    // Flags za pause kwa kila aina ya promotion
     boost_paused_by_admin: Boolean(
       raw.boost_paused_by_admin || raw.boostPausedByAdmin
     ),
@@ -464,7 +464,7 @@ async function _fetchLeading() {
   }
 }
 
-// ✅ MAREKEBISHO: soma paused_by_admin na expiresAt kutoka banner
+// ✅ MAREKEBISHO: chuja active=false (cancel), soma paused_by_admin
 async function _fetchAdvertised() {
   try {
     const bannersData = await api.get("/banners/?page_size=100");
@@ -473,8 +473,11 @@ async function _fetchAdvertised() {
 
     const now = Date.now();
 
-    // ✅ Chuja banners zilizoisha muda TU — acha active=false na paused
+    // ✅ Chuja banners zilizoisha muda NA zilizofutwa (active=false)
     const activeBanners = banners.filter((b) => {
+      // Chuja active=false (cancel)
+      if (b.active === false) return false;
+
       const expiresAt =
         b.expiresAt || b.expires_at || b.end_date || b.expiry_date;
       if (!expiresAt) return true;
@@ -485,10 +488,14 @@ async function _fetchAdvertised() {
 
     if (activeBanners.length === 0) return [];
 
+    // ✅ Tafuta listing ID kwa kila banner
     const bannerListingIds = new Set(
       activeBanners
-        .filter((b) => b.listingId || b.listing_id)
-        .map((b) => String(b.listingId || b.listing_id))
+        .map((b) => {
+          const id = b.listingId || b.listing_id || b.listing?.id;
+          return id ? String(id) : null;
+        })
+        .filter(Boolean)
     );
     if (bannerListingIds.size === 0) return [];
 
@@ -501,16 +508,15 @@ async function _fetchAdvertised() {
         const normalized = normListing(l, i);
         if (!normalized) return null;
 
-        const banner = activeBanners.find(
-          (bn) =>
-            String(bn.listingId || bn.listing_id) === String(l.id) ||
-            String(bn.listing?.id) === String(l.id)
-        );
+        const banner = activeBanners.find((bn) => {
+          const bnListingId = bn.listingId || bn.listing_id || bn.listing?.id;
+          return String(bnListingId) === String(l.id);
+        });
 
         return {
           ...normalized,
           active: banner?.active !== false,
-          paused_by_admin: banner?.paused_by_admin === true,  // ✅
+          paused_by_admin: banner?.paused_by_admin === true,
           expiresAt:
             banner?.expiresAt ||
             banner?.expires_at ||
