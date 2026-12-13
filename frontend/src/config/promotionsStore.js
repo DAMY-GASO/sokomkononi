@@ -1,6 +1,6 @@
 // src/config/promotionsStore.js
 // ============================================================
-// promotionsStore.js — API-only (v17)
+// promotionsStore.js — API-only (v18)
 //
 // KANUNI:
 //  1. Boost → /listings/?is_boosted=true
@@ -10,11 +10,10 @@
 //  5. Success Fee / Listing Fee → counts
 //
 // ID KANUNI: kwa boost/leading/advertise, `id` inayotumwa kwa
-// backend ni LISTING ID (sio promotion pk). Backend _find_promotion
-// inatafuta kwa listing_id.
+// backend ni LISTING ID (sio promotion pk).
 //
 // OPTIMISTIC UI: pause/resume/cancel zinabadilisha cache papo hapo,
-// kisha background refresh bila kuzuia UI.
+// kisha background refresh (listings + analytics) bila kuzuia UI.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -443,6 +442,20 @@ function _removePromotionFromCache(type, id) {
   return cached;
 }
 
+// ✅ Refresh listings cache (boost/leading/advertise zote zinahitaji)
+async function _refreshListingsCache(type) {
+  if (type === "boost" || type === "leading" || type === "advertise") {
+    try {
+      await mergeListingsFromApi({
+        page_size: 200,
+        ordering: "-created_at",
+      });
+    } catch {
+      // background — puuza
+    }
+  }
+}
+
 // ============================================================
 // FETCHERS
 // ============================================================
@@ -801,8 +814,14 @@ export async function pausePromotionAsync(type, id, reason = "") {
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.pause(type, id, reason);
+
+    // ✅ Papo hapo: badge "PAUSED" kwenye admin panel
     _patchPromotionInCache(type, id, { paused_by_admin: true });
+
+    // ✅ Background: refresh listings (homepage) + analytics
+    _refreshListingsCache(type);
     hydratePromotionsAnalyticsFromApi().catch(() => {});
+
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -814,8 +833,12 @@ export async function resumePromotionAsync(type, id, note = "") {
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.resume(type, id, note);
+
     _patchPromotionInCache(type, id, { paused_by_admin: false });
+
+    _refreshListingsCache(type);
     hydratePromotionsAnalyticsFromApi().catch(() => {});
+
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -832,8 +855,12 @@ export async function cancelPromotionAsync(
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.cancel(type, id, reason, refund);
+
     _removePromotionFromCache(type, id);
+
+    _refreshListingsCache(type);
     hydratePromotionsAnalyticsFromApi().catch(() => {});
+
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };

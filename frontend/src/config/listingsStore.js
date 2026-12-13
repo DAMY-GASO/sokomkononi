@@ -2,15 +2,15 @@
 // listingsStore.js
 //
 // Marekebisho (cache-first + dedupe):
-//  - hydrateListingsFromApi: cache-first (TTL dakika 5). Kama
-//    localStorage ina data ya dakika 5, usipige API. Refresh
-//    inaendelea nyuma (stale-while-revalidate).
-//  - fetchMyListingsFromApi: cache-first (TTL dakika 2) + dedupe
-//    ya in-flight requests.
-//  - fetchListingDetailAsync: dedupe ya in-flight requests kwa
-//    listing moja.
+//  - hydrateListingsFromApi: cache-first (TTL dakika 5).
+//  - fetchMyListingsFromApi: cache-first (TTL dakika 2) + dedupe.
+//  - fetchListingDetailAsync: dedupe ya in-flight requests.
 //  - Cache inaisha kwa TTL au kwa `force: true`.
 //  - 429 handling: usifute cache; rudisha cache iliyopo.
+//
+// ✅ v2: normalizeListingFromApi inasoma admin pause flags:
+//    boost_paused_by_admin, leading_paused_by_admin, banner_paused_by_admin.
+//    Hizi zinatumika kwenye homepage kuondoa/ kurudisha promotion papo hapo.
 // ============================================================
 import { useEffect, useMemo, useState } from "react";
 import { getPlatformPolicy } from "./systemSettingsStore.js";
@@ -514,8 +514,7 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
   const rawBoostedUntil = raw.boosted_until || raw.boostedUntil || null;
   const explicitBoostExpiry = raw.boostExpiresAt || rawBoostedUntil;
   const boostedUntil = futureDateOrNull(rawBoostedUntil);
-  // Tarehe ya boost inatoka backend (boosted_until) pekee. Hakuna tarehe
-  // ya kubuni (saa 24): bila tarehe ya baadaye, listing si boosted.
+  // Tarehe ya boost inatoka backend (boosted_until) pekee.
   const boostExpiresAt = futureDateOrNull(explicitBoostExpiry);
   const leadingExpiresAt = futureDateOrNull(
     raw.leading_expires_at || raw.leadingExpiresAt
@@ -563,6 +562,16 @@ export function normalizeListingFromApi(raw, fallbackStatus = "pending_approval"
     boostStartedAt:
       raw.boost_started_at || raw.boostStartedAt || raw.boosted_at || null,
     leadingExpiresAt,
+    // ✅ Admin pause flags — homepage inafilter hizi
+    boostPausedByAdmin: Boolean(
+      raw.boost_paused_by_admin ?? raw.boostPausedByAdmin
+    ),
+    leadingPausedByAdmin: Boolean(
+      raw.leading_paused_by_admin ?? raw.leadingPausedByAdmin
+    ),
+    bannerPausedByAdmin: Boolean(
+      raw.banner_paused_by_admin ?? raw.bannerPausedByAdmin
+    ),
     photos: normalizedPhotos,
     imageUrl: primaryPhoto,
     seller: sellerName || raw.seller,
@@ -1189,16 +1198,13 @@ const _detailInFlight = new Map(); // id -> Promise
 export async function fetchListingDetailAsync(id, { force = false } = {}) {
   if (!id) return { ok: false, error: new Error("id required"), listing: null };
 
-  // Cache-first: kama listing ipo kwenye store na haijapitwa na wakati,
-  // usipige API. Hii inasaidia sana kwa PropertyDetailPage.
+  // Cache-first
   const cached = getListing(id);
   if (!force && cached && cached.status && cached.photos !== undefined) {
-    // Kama cache ina data kamili (ina photos), tumia kwanza.
-    // Refresh nyuma inaendelea (si lazima).
     return { ok: true, listing: cached, raw: cached, source: "cache" };
   }
 
-  // Dedupe: kama request ipo tayari kwa id hii, subiri.
+  // Dedupe
   if (_detailInFlight.has(String(id))) {
     return _detailInFlight.get(String(id));
   }
@@ -1231,7 +1237,6 @@ export async function fetchListingDetailAsync(id, { force = false } = {}) {
       return { ok: true, listing: normalized, raw: data, source: "api" };
     } catch (err) {
       console.warn("[listingsStore] fetchListingDetail failed:", err);
-      // 429 au network: rudisha cache iliyopo.
       if ((err?.status === 429 || err?.status === 0) && cached) {
         return { ok: true, listing: cached, raw: cached, source: "cache-429" };
       }

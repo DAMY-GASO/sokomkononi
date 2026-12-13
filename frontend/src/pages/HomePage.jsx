@@ -16,9 +16,11 @@ import AdvertisedSection from "../components/shop/AdvertisedSection.jsx";
 import CategoryBento from "../components/shop/CategoryBento.jsx";
 import TestimonialsSection from "../components/shop/TestimonialsSection.jsx";
 
-import { usePublicListings, mergeListingsFromApi } from "../config/listingsStore.js";
-// FIX 1: Tumia useActiveCategories badala ya Popular, ili kama admin hajaweka popular, categories zisionekane tupu
-import { useActiveCategories } from "../config/categoriesStore.js"; 
+import {
+  usePublicListings,
+  mergeListingsFromApi,
+} from "../config/listingsStore.js";
+import { useActiveCategories } from "../config/categoriesStore.js";
 import { useContent } from "../config/contentStore.js";
 import { useSavedIds, toggleSaved } from "../config/savedStore.js";
 import { useActiveBannerAds } from "../config/bannerAdsStore.js";
@@ -33,13 +35,7 @@ import {
 import { COLORS } from "./dashboard/components/shared.js";
 
 // ============================================================
-// RANGI ZA BADGE (kila section ina rangi yake)
-//   Featured   → navy + dhahabu   (Imependekezwa)
-//   Advertised → bluu + nyeupe    (Imetangazwa)  [kwenye AdvertisedSection]
-//   Trending   → machungwa meusi  (Inavuma)      [sawa na badge ya kadi]
-//
-// ✅ CONTRAST: trending bg ilikuwa #E8590C (nyeupe juu yake haikutosha).
-//    Sasa #C2410C (contrast 5:1+).
+// RANGI ZA BADGE
 // ============================================================
 const BADGE_COLORS = {
   featured: { bg: "#011957", ink: COLORS.gold },
@@ -81,6 +77,17 @@ const DEDUPE_SECTIONS = true;
 const NEW_STEP = 8;
 const NEW_API_PAGE_SIZE = 24;
 const NEW_MAX_PAGES_PER_CLICK = 5;
+
+// ✅ Promotion filters — admin pause inaondoa kwenye homepage papo hapo
+function isBoostActive(l) {
+  return Boolean(l?.isBoosted) && !l?.boostPausedByAdmin;
+}
+function isLeadingActive(l) {
+  return isLeadingListing(l) && !l?.leadingPausedByAdmin;
+}
+function isBannerActive(l) {
+  return !l?.bannerPausedByAdmin;
+}
 
 function ViewAllCategories({ lang }) {
   return (
@@ -133,10 +140,7 @@ export default function HomePage() {
   const { lang } = useLanguage();
   const { user } = useAuth();
   const publicListings = usePublicListings();
-  
-  // FIX: Badilisha kuwa activeCategories
-  const activeCategories = useActiveCategories(); 
-  
+  const activeCategories = useActiveCategories();
   const content = useContent();
   const savedIds = useSavedIds();
   const activeBanners = useActiveBannerAds();
@@ -146,14 +150,28 @@ export default function HomePage() {
   const [apiPage, setApiPage] = useState(1);
   const [apiExhausted, setApiExhausted] = useState(false);
 
-  // Trending: hakikisha mali zilizoboostiwa (backend: ?is_boosted=true) zipo
-  // hata kama ziko nje ya mali 200 za kwanza za hydrate.
+  // Trending: hakikisha mali zilizoboostiwa zipo kwenye store.
   useEffect(() => {
     mergeListingsFromApi({ is_boosted: true, page_size: 24, ordering: "-created_at" });
   }, []);
 
-  // Chunguza mara moja kama kuna mali zaidi kwenye seva. Kama hakuna,
-  // kitufe cha "Ona Zaidi" hakionyeshwi (hakuna cha kupakia).
+  // ✅ Sikiliza mabadiliko ya listings (pause/resume/cancel) na
+  //    refresh latest listings ili homepage iondoe/irudishe promotion.
+  useEffect(() => {
+    const onListingsUpdated = () => {
+      // Background — usizuie UI
+      mergeListingsFromApi({
+        page: 1,
+        page_size: NEW_API_PAGE_SIZE,
+        ordering: "-created_at",
+      }).catch(() => {});
+    };
+    window.addEventListener("sokomkononi:listings-updated", onListingsUpdated);
+    return () =>
+      window.removeEventListener("sokomkononi:listings-updated", onListingsUpdated);
+  }, []);
+
+  // Chunguza mara moja kama kuna mali zaidi kwenye seva.
   useEffect(() => {
     let cancelled = false;
     mergeListingsFromApi({
@@ -177,57 +195,72 @@ export default function HomePage() {
   const handleSearch = (q) => { const trimmed = String(q || "").trim(); navigate(trimmed ? `/tafuta?tafuta=${encodeURIComponent(trimmed)}` : "/tafuta"); };
   const handleToggleSave = (id, listing) => toggleSaved(id, listing);
 
-  const liveListings = useMemo(() => publicListings.filter((l) => l.status === "live"), [publicListings]);
+  const liveListings = useMemo(
+    () => publicListings.filter((l) => l.status === "live"),
+    [publicListings]
+  );
 
-  // 1) FEATURED (Leading)
+  // ✅ Banners hai tu (bila paused_by_admin)
+  const liveBanners = useMemo(
+    () => (activeBanners || []).filter((b) => b.active !== false && !b.paused_by_admin),
+    [activeBanners]
+  );
+
+  // 1) FEATURED (Leading) — filter paused
   const featured = useMemo(
-    () => rotateByTier(liveListings.filter(isLeadingListing), leadingTier, rotationSeed, 8),
+    () =>
+      rotateByTier(
+        liveListings.filter(isLeadingActive),
+        leadingTier,
+        rotationSeed,
+        8
+      ),
     [liveListings, rotationSeed]
   );
 
-  // 2) ADVERTISED (kutoka banners)
+  // 2) ADVERTISED — banner listing IDs + filter paused
   const advertised = useMemo(() => {
-    // FIX: Tumia String(l.id) ili kuunganisha vizuri na Set
     const used = new Set(featured.map((l) => String(l.id)));
-    
-    // FIX: Tengeneza Set ya listing IDs zilizopo kwenye banners kwa ufanisi zaidi
+
     const bannerListingIds = new Set(
-      activeBanners.filter((b) => b.listingId).map((b) => String(b.listingId))
+      liveBanners.filter((b) => b.listingId).map((b) => String(b.listingId))
     );
 
     const pool = liveListings.filter(
-      (l) => bannerListingIds.has(String(l.id)) && (!DEDUPE_SECTIONS || !used.has(String(l.id)))
+      (l) =>
+        isBannerActive(l) &&
+        bannerListingIds.has(String(l.id)) &&
+        (!DEDUPE_SECTIONS || !used.has(String(l.id)))
     );
-    
+
     return pool
       .sort((a, b) => {
-        // FIX: Kosa la Typo hapa nilirekebisha. Nilikuwa nakagua String(b.id) badala ya listing id.
-        const aBanner = activeBanners.find((bn) => String(bn.listingId) === String(a.id));
-        const bBanner = activeBanners.find((bn) => String(bn.listingId) === String(b.id));
+        const aBanner = liveBanners.find((bn) => String(bn.listingId) === String(a.id));
+        const bBanner = liveBanners.find((bn) => String(bn.listingId) === String(b.id));
         const aExp = aBanner?.expiresAt ? new Date(aBanner.expiresAt).getTime() : 0;
         const bExp = bBanner?.expiresAt ? new Date(bBanner.expiresAt).getTime() : 0;
         return aExp - bExp;
       })
       .slice(0, 8);
-  }, [liveListings, featured, activeBanners]);
+  }, [liveListings, featured, liveBanners]);
 
-  // 3) TRENDING (Boost)
+  // 3) TRENDING (Boost) — filter paused
   const boosted = useMemo(() => {
-    // FIX: Tumia String IDs kwenye Set
     const used = new Set();
     if (DEDUPE_SECTIONS) {
       featured.forEach((l) => used.add(String(l.id)));
       advertised.forEach((l) => used.add(String(l.id)));
     }
     const pool = liveListings.filter(
-      (l) => (l.isBoosted || l.boostedUntil || l.boostExpiresAt) && (!DEDUPE_SECTIONS || !used.has(String(l.id)))
+      (l) =>
+        isBoostActive(l) &&
+        (!DEDUPE_SECTIONS || !used.has(String(l.id)))
     );
     return rotateByTier(pool, boostTier, rotationSeed + 1, 8);
   }, [liveListings, featured, advertised, rotationSeed]);
 
-  // 4) NEW ARRIVALS (pool nzima, kisha tunakata kwa newLimit)
+  // 4) NEW ARRIVALS
   const newArrivalsPool = useMemo(() => {
-    // FIX: Tumia String IDs kwenye Set
     const used = new Set();
     if (DEDUPE_SECTIONS) {
       featured.forEach((l) => used.add(String(l.id)));
@@ -247,12 +280,10 @@ export default function HomePage() {
 
   const handleLoadMoreNew = async () => {
     if (loadingMore) return;
-    // 1) Bado tuna mali kwenye store → onyesha zaidi bila network
     if (newArrivalsPool.length > newLimit) {
       setNewLimit((n) => n + NEW_STEP);
       return;
     }
-    // 2) Vinginevyo vuta ukurasa unaofuata kutoka API
     setLoadingMore(true);
     let page = apiPage;
     let exhausted = apiExhausted;
@@ -265,7 +296,7 @@ export default function HomePage() {
         page_size: NEW_API_PAGE_SIZE,
         ordering: "-created_at",
       });
-      if (!res.ok) break; // kosa: usisogeze ukurasa, mtumiaji anaweza kujaribu tena
+      if (!res.ok) break;
       page += 1;
       added += res.added;
       exhausted = !res.hasNext;
@@ -296,7 +327,6 @@ export default function HomePage() {
 
   return (
     <div className="page-clip min-h-screen bg-page">
-      {/* FIX: Navbar sasa inapokea activeCategories */}
       <Navbar categories={activeCategories} />
       <main>
         <BannerHero />
@@ -337,7 +367,7 @@ export default function HomePage() {
             viewAllTo="/mali-zote?aina=tangazo"
             savedIds={savedIds}
             onToggleSave={handleToggleSave}
-            banners={activeBanners}
+            banners={liveBanners}
           />
         )}
 
