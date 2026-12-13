@@ -976,14 +976,18 @@ export default function PromotionsSection() {
   };
 
   const handleConfirmAction = async (action) => {
-    if (!action) return;
-    const { type, promotionType, id, refund } = action;
+  if (!action) return;
+  const { type, promotionType, id, refund } = action;
 
-    const busyKey = `${type}-${id}`;
-    setActionBusy((b) => ({ ...b, [busyKey]: true }));
-    setError("");
+  const busyKey = `${type}-${id}`;
+  setActionBusy((b) => ({ ...b, [busyKey]: true }));
+  setError("");
 
-    let res;
+  // ✅ Funga modal MARA MOJA — action inaendelea background
+  setConfirmAction(null);
+
+  let res;
+  try {
     if (type === "pause") {
       res = await pausePromotionAsync(promotionType, id, "");
     } else if (type === "resume") {
@@ -991,21 +995,20 @@ export default function PromotionsSection() {
     } else if (type === "cancel") {
       res = await cancelPromotionAsync(promotionType, id, "", refund);
     }
-
+  } finally {
     setActionBusy((b) => {
       const next = { ...b };
       delete next[busyKey];
       return next;
     });
+  }
 
-    if (res?.ok) {
-      setConfirmAction(null);
-    } else {
-      setError(
-        res?.error?.message || t("Action imeshindwa.", "Action failed.")
-      );
-    }
-  };
+  if (!res?.ok) {
+    setError(
+      res?.error?.message || t("Action imeshindwa.", "Action failed.")
+    );
+  }
+};
 
   const isListingBusy = (id) =>
     !!actionBusy[`pause-${id}`] ||

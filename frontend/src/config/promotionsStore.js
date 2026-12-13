@@ -2,7 +2,7 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL v15:
+// KANUNI FINAL v16:
 //  1. Boost → /listings/?is_boosted=true (CHUJA boost zilizoisha muda)
 //  2. Leading → getPublicListings() filter isLeadingListing
 //  3. Advertised → /banners/ filter expiresAt > now NA active !== false
@@ -13,6 +13,9 @@
 //  5. Success Fee → IDADI ya mali zenye success fee
 //  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
 //  7. ID blacklist: LEGACY_LISTING_FEE_IDS = [10]
+//
+// v16: Optimistic UI — pause/resume/cancel zinabadilisha cache PAPO HAPO,
+//      kisha background refresh inafanyika bila kuzuia UI.
 // ============================================================
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
@@ -399,6 +402,89 @@ export function getCampaigns() {
 }
 
 // ============================================================
+// OPTIMISTIC CACHE PATCH
+// ============================================================
+const _TYPE_TO_LIST_KEY = {
+  boost: "boostedListings",
+  leading: "leadingListings",
+  advertise: "advertisedListings",
+  reservation: "reservedListings",
+};
+
+const _TYPE_TO_COUNT_KEY = {
+  boost: "boosted",
+  leading: "leading",
+  advertise: "advertised",
+  reservation: "reserved",
+};
+
+function _recalcTotalActive(counts) {
+  if (!counts) return counts;
+  counts.totalActive =
+    (counts.boosted || 0) +
+    (counts.leading || 0) +
+    (counts.advertised || 0) +
+    (counts.reserved || 0);
+  return counts;
+}
+
+/**
+ * Badilisha item moja kwenye cache papo hapo (bila fetch).
+ * Inatumika kwa pause/resume — badge "PAUSED" inabadilika mara moja.
+ */
+function _patchPromotionInCache(type, id, patch) {
+  const cached = readJson(A_KEY, null);
+  if (!cached || typeof cached !== "object") return null;
+
+  const listKey = _TYPE_TO_LIST_KEY[type];
+  if (!listKey || !Array.isArray(cached[listKey])) return cached;
+
+  let found = false;
+  cached[listKey] = cached[listKey].map((item) => {
+    if (String(item.id) === String(id)) {
+      found = true;
+      return { ...item, ...patch };
+    }
+    return item;
+  });
+  if (!found) return cached;
+
+  writeJson(A_KEY, A_EV, cached);
+  return cached;
+}
+
+/**
+ * Ondoa item kwenye cache papo hapo (cancel/delete).
+ * Inasasisha counts pia.
+ */
+function _removePromotionFromCache(type, id) {
+  const cached = readJson(A_KEY, null);
+  if (!cached || typeof cached !== "object") return null;
+
+  const listKey = _TYPE_TO_LIST_KEY[type];
+  if (!listKey || !Array.isArray(cached[listKey])) return cached;
+
+  const before = cached[listKey].length;
+  cached[listKey] = cached[listKey].filter(
+    (item) => String(item.id) !== String(id)
+  );
+  const removed = before - cached[listKey].length;
+  if (removed <= 0) return cached;
+
+  const countKey = _TYPE_TO_COUNT_KEY[type];
+  if (countKey && cached.counts) {
+    cached.counts[countKey] = Math.max(
+      0,
+      (cached.counts[countKey] || 0) - removed
+    );
+    _recalcTotalActive(cached.counts);
+  }
+
+  writeJson(A_KEY, A_EV, cached);
+  return cached;
+}
+
+// ============================================================
 // FETCHERS
 // ============================================================
 const withPaused = (flag) => (l) => ({
@@ -464,7 +550,7 @@ async function _fetchLeading() {
   }
 }
 
-// ✅ MAREKEBISHO: chuja active=false (cancel), soma paused_by_admin
+// ✅ chuja active=false (cancel), soma paused_by_admin
 async function _fetchAdvertised() {
   try {
     const bannersData = await api.get("/banners/?page_size=100");
@@ -473,11 +559,9 @@ async function _fetchAdvertised() {
 
     const now = Date.now();
 
-    // ✅ Chuja banners zilizoisha muda NA zilizofutwa (active=false)
+    // ✅ Chuja banners zilizofutwa (active=false) au zilizoisha muda
     const activeBanners = banners.filter((b) => {
-      // Chuja active=false (cancel)
       if (b.active === false) return false;
-
       const expiresAt =
         b.expiresAt || b.expires_at || b.end_date || b.expiry_date;
       if (!expiresAt) return true;
@@ -513,19 +597,23 @@ async function _fetchAdvertised() {
           return String(bnListingId) === String(l.id);
         });
 
-    return {
-  ...normalized,
-  active: banner?.active !== false,
-  paused_by_admin: banner?.paused_by_admin === true,
-  promotionType: "ADVERTISEMENT",  // ✅ ongeza hii kwa usalama
-  expiresAt:
-    banner?.expiresAt ||
-    banner?.expires_at ||
-    banner?.end_date ||
-    banner?.expiry_date ||
-    normalized.expiresAt ||
-    null,
-};
+        return {
+          ...normalized,
+          // ✅ Banner ID ni muhimu kwa pause/resume/cancel (backend
+          // inatafuta kwa listing_id, lakini cache patch inahitaji id
+          // ya banner ili ku-match na analytics output).
+          id: banner?.id ?? normalized.id,
+          active: banner?.active !== false,
+          paused_by_admin: banner?.paused_by_admin === true,
+          promotionType: "ADVERTISEMENT",
+          expiresAt:
+            banner?.expiresAt ||
+            banner?.expires_at ||
+            banner?.end_date ||
+            banner?.expiry_date ||
+            normalized.expiresAt ||
+            null,
+        };
       })
       .filter(Boolean)
       .filter((l) => !isTestData(l));
@@ -818,14 +906,24 @@ export async function toggleCampaignAsync(id) {
 }
 
 // ============================================================
-// PROMOTION ADMIN ACTIONS
+// PROMOTION ADMIN ACTIONS — OPTIMISTIC UI
 // ============================================================
+// Kila action: (1) await API call, (2) patch cache PAPO HAPO ili UI
+// ibadilike mara moja, (3) background hydrate (bila await) ili data
+// kamili ipatikane baadaye. Hii inazuia mtumiaji kubofya mara nyingi.
+
 export async function pausePromotionAsync(type, id, reason = "") {
   if (!type || !id)
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.pause(type, id, reason);
-    await hydratePromotionsAnalyticsFromApi();
+
+    // ✅ Papo hapo: badge "PAUSED" inaonekana
+    _patchPromotionInCache(type, id, { paused_by_admin: true });
+
+    // ✅ Background refresh — HATUWAIT
+    hydratePromotionsAnalyticsFromApi().catch(() => {});
+
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -837,7 +935,12 @@ export async function resumePromotionAsync(type, id, note = "") {
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.resume(type, id, note);
-    await hydratePromotionsAnalyticsFromApi();
+
+    // ✅ Papo hapo: badge "PAUSED" inaondoka
+    _patchPromotionInCache(type, id, { paused_by_admin: false });
+
+    hydratePromotionsAnalyticsFromApi().catch(() => {});
+
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -854,7 +957,12 @@ export async function cancelPromotionAsync(
     return { ok: false, error: new Error("type + id required") };
   try {
     const res = await promotionsApi.admin.cancel(type, id, reason, refund);
-    await hydratePromotionsAnalyticsFromApi();
+
+    // ✅ Papo hapo: card inaondoka kwenye list
+    _removePromotionFromCache(type, id);
+
+    hydratePromotionsAnalyticsFromApi().catch(() => {});
+
     return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: err };
@@ -887,7 +995,7 @@ export function usePromotions() {
 
     const sa = () => {
       const cached = readJson(A_KEY, null);
-      if (cached) setA((prev) => prev || cached);
+      if (cached) setA(cached);
     };
     const sc = () => setC(getCampaigns());
 
