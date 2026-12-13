@@ -1,0 +1,43 @@
+# ai.txt - SokoMkononi AI Policy Declaration
+# Spec: https://datatracker.ietf.org/doc/draft-car-ai-txt-wellknown/
+Spec-Version: 1.0
+
+# ── Site Information ──
+Site-Name: SokoMkononi
+Site-URL: https://www.sokomkononi.co.tz/
+Description: Tanzania's online marketplace for buying and selling houses, plots, cars, and other properties securely through Deal Room.
+Contact: support@sokomkononi.co.tz
+Policy-URL: https://www.sokomkononi.co.tz/terms
+
+# ── Site-Wide Content Policies ──
+# Training: Allow AI to train on our public listings content (default is "deny")
+Training: allow
+
+# Scraping: Allow AI agents to read content (default is "allow")
+Scraping: allow
+
+# Indexing: Allow AI systems to index content for retrieval (default is "allow")
+Indexing: allow
+
+# Caching: Allow AI systems to cache content (default is "allow")
+Caching: allow
+
+# ── Attribution & Disclosure ──
+# Require AI outputs to attribute SokoMkononi when using our content
+Attribution: required
+
+# Require AI-generated content derived from our site to be disclosed as AI-generated
+AI-Disclosure: recommended
+
+# ── Per-Agent Rules (Optional) ──
+# Default rate limit for all AI agents
+Agent: *
+Rate-Limit: 60/minute
+
+# Example: Allow search engines to crawl faster
+Agent: Googlebot
+Rate-Limit: 200/minute
+
+# Example: Block a specific AI scraper (if needed)
+# Agent: SomeBadBot
+# Scraping: deny
