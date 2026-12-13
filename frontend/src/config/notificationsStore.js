@@ -1,13 +1,13 @@
 // ============================================================
 // notificationsStore.js — API-only via /api/notifications/
 //
-// Marekebisho (cache-first + merge):
+// Marekebisho (cache-first + merge + deletedSet guard):
 //  - NOTIFICATIONS_TTL_MS = dakika 1.
 //  - hydrateNotificationsFromApi: cache-first; 429 → cache.
 //  - MERGE (sio replace): server ni chanzo cha ukweli kwa status,
 //    lakini cache haifutwi isipokuwa zilizofutwa kwa kweli.
-//    Hii inazuia "zinapotea kisha zinarudi" wakati pagination
-//    au filters zinapunguza matokeo ya server.
+//  - ✅ MUHIMU: `newFromServer` INAHESHIMU `deletedSet` — notification
+//    iliyofutwa HAIREJEI hata kama server bado inayo (pagination/filter).
 //  - Generation counter: hydration ya zamani haiwezi kuandika
 //    juu ya ile mpya.
 //  - remove/clear: cache inafutwa TU baada ya server kuthibitisha.
@@ -272,7 +272,9 @@ function norm(raw) {
  *     kwa kila notification iliyopo kwenye server.
  *   - Cache entries ambazo HAZIPO kwenye server (mfano pagination
  *     imepunguza) ZINABAKI — hazifutwi.
- *   - Zilizofutwa (`deleted` set) zinaondolewa kabisa.
+ *   - Zilizofutwa (`deletedSet`) zinaondolewa KUTOKA CACHE NA SERVER.
+ *     Hii ni muhimu: notification iliyofutwa hairejei hata kama
+ *     server bado inayo (pagination, cache stale, n.k.).
  *   - Dedupe kwa id.
  */
 function mergeCacheWithServer(cache, serverNorm, deletedSet) {
@@ -281,20 +283,23 @@ function mergeCacheWithServer(cache, serverNorm, deletedSet) {
   );
 
   // Cache entries: kama ipo kwenye server, tumia server (authoritative);
-  // vinginevyo baki na cache.
+  // vinginevyo baki na cache. Heshimu deletedSet.
   const mergedFromCache = cache
     .filter((n) => n && n.id != null)
     .filter((n) => !deletedSet.has(String(n.id)))
     .map((n) => serverById.get(String(n.id)) || n);
 
-  // Server entries ambazo hazipo kwenye cache — ongeza.
+  // ✅ MUHIMU: server entries ambazo hazipo kwenye cache — ongeza,
+  // LAKINI heshimu deletedSet. Notification iliyofutwa HAIRUDI.
   const cacheIds = new Set(
     cache
       .filter((n) => n && n.id != null)
       .map((n) => String(n.id))
   );
   const newFromServer = serverNorm.filter(
-    (n) => !cacheIds.has(String(n.id))
+    (n) =>
+      !cacheIds.has(String(n.id)) &&
+      !deletedSet.has(String(n.id))
   );
 
   return dedupeById([...mergedFromCache, ...newFromServer]);
@@ -322,7 +327,9 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
 
   _notificationsHydratePromise = (async () => {
     try {
-      const data = await notificationsApi.list({ page_size: 100 });
+      // Omba page_size kubwa ili kupunguza uwezekano wa pagination
+      // kupunguza matokeo ya server.
+      const data = await notificationsApi.list({ page_size: 500 });
       const rawList = Array.isArray(data) ? data : data?.results || [];
 
       // Kinga: hydration nyingine imeanza wakati tunasubiri API.
@@ -501,6 +508,8 @@ export async function removeNotificationAsync(id) {
  * Futa notifications zote za audience fulani.
  *
  * Cache inafutwa TU baada ya server kuthibitisha.
+ * Baada ya kufanikiwa, `deletedSet` inasafishwa kwa zile zilizofutwa
+ * (hazitakuja tena kutoka server kwa kuwa server imezifuta).
  */
 export async function clearNotificationsAsync(audience) {
   const target = audience || "user";
@@ -508,11 +517,10 @@ export async function clearNotificationsAsync(audience) {
   try {
     await notificationsApi.hardRemoveAll({ audience: target });
     // Server imethibitisha — sasa futa cache.
-    read()
-      .filter((n) =>
-        target === "user" ? n.audience !== "admin" : n.audience === target
-      )
-      .forEach((n) => markDeleted(n.id));
+    const toDelete = read().filter((n) =>
+      target === "user" ? n.audience !== "admin" : n.audience === target
+    );
+    toDelete.forEach((n) => markDeleted(n.id));
 
     const remaining = read().filter((n) => {
       if (target === "user") return n.audience === "admin";
@@ -604,15 +612,28 @@ export function useNotifications(audience, enabled = true) {
   useEffect(() => {
     if (!enabled) return undefined;
     if (audience === "admin") _adminSubs += 1;
+
+    // Sasisha state mara moja mwanzoni (kama cache ilibadilika nje).
+    setAll(read());
+    setServerUnread(readServerUnread());
+
     hydrateNotificationsFromApi();
     refreshUnreadCounts();
     startPolling();
+
+    // ✅ Kinga: usisasishe state kama hakuna mabadiliko halisi.
+    let lastJson = JSON.stringify(read());
     const sync = () => {
-      setAll(read());
+      const current = read();
+      const json = JSON.stringify(current);
+      if (json === lastJson) return;
+      lastJson = json;
+      setAll(current);
       setServerUnread(readServerUnread());
     };
     window.addEventListener("storage", sync);
     window.addEventListener(EV, sync);
+
     return () => {
       if (audience === "admin") _adminSubs = Math.max(0, _adminSubs - 1);
       stopPolling();
