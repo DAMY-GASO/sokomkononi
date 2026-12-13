@@ -1,11 +1,16 @@
 // ============================================================
 // notificationsStore.js — API-only via /api/notifications/
 //
-// Marekebisho (cache-first):
+// Marekebisho (cache-first + merge):
 //  - NOTIFICATIONS_TTL_MS = dakika 1.
 //  - hydrateNotificationsFromApi: cache-first; 429 → cache.
-//  - Polling ya 60s inaendelea, lakini cache-first inaheshimu TTL.
-//  - Merge na local (badala ya kufuta) ili notifications zisipotee.
+//  - MERGE (sio replace): server ni chanzo cha ukweli kwa status,
+//    lakini cache haifutwi isipokuwa zilizofutwa kwa kweli.
+//    Hii inazuia "zinapotea kisha zinarudi" wakati pagination
+//    au filters zinapunguza matokeo ya server.
+//  - Generation counter: hydration ya zamani haiwezi kuandika
+//    juu ya ile mpya.
+//  - remove/clear: cache inafutwa TU baada ya server kuthibitisha.
 // ============================================================
 import { useEffect, useState } from "react";
 import { notificationsApi } from "../api/notifications.js";
@@ -220,6 +225,18 @@ function sortNewest(list) {
   });
 }
 
+/**
+ * Dedupe kwa `id` — kama kuna entries mbili zenye id moja,
+ * chukua ile ya mwisho (yenye data mpya zaidi).
+ */
+function dedupeById(list) {
+  const map = new Map();
+  for (const n of list) {
+    if (n && n.id != null) map.set(String(n.id), n);
+  }
+  return Array.from(map.values());
+}
+
 function norm(raw) {
   if (!raw) return null;
   return {
@@ -245,9 +262,49 @@ function norm(raw) {
 }
 
 // ============================================================
-// HYDRATE — cache-first + dedupe
+// MERGE LOGIC
+// ============================================================
+/**
+ * Unganisha cache na server.
+ *
+ * Kanuni:
+ *   - Server ni chanzo cha ukweli KWA STATUS (read/readAt/body n.k.)
+ *     kwa kila notification iliyopo kwenye server.
+ *   - Cache entries ambazo HAZIPO kwenye server (mfano pagination
+ *     imepunguza) ZINABAKI — hazifutwi.
+ *   - Zilizofutwa (`deleted` set) zinaondolewa kabisa.
+ *   - Dedupe kwa id.
+ */
+function mergeCacheWithServer(cache, serverNorm, deletedSet) {
+  const serverById = new Map(
+    serverNorm.map((n) => [String(n.id), n])
+  );
+
+  // Cache entries: kama ipo kwenye server, tumia server (authoritative);
+  // vinginevyo baki na cache.
+  const mergedFromCache = cache
+    .filter((n) => n && n.id != null)
+    .filter((n) => !deletedSet.has(String(n.id)))
+    .map((n) => serverById.get(String(n.id)) || n);
+
+  // Server entries ambazo hazipo kwenye cache — ongeza.
+  const cacheIds = new Set(
+    cache
+      .filter((n) => n && n.id != null)
+      .map((n) => String(n.id))
+  );
+  const newFromServer = serverNorm.filter(
+    (n) => !cacheIds.has(String(n.id))
+  );
+
+  return dedupeById([...mergedFromCache, ...newFromServer]);
+}
+
+// ============================================================
+// HYDRATE — cache-first + merge + generation guard
 // ============================================================
 let _notificationsHydratePromise = null;
+let _hydrateGeneration = 0;
 
 export async function hydrateNotificationsFromApi({ force = false } = {}) {
   // Cache-first: kama tumeshahydrate dakika 1 zilizopita, usipige API.
@@ -261,20 +318,27 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
 
   if (_notificationsHydratePromise) return _notificationsHydratePromise;
 
+  const myGen = ++_hydrateGeneration;
+
   _notificationsHydratePromise = (async () => {
     try {
       const data = await notificationsApi.list({ page_size: 100 });
       const rawList = Array.isArray(data) ? data : data?.results || [];
+
+      // Kinga: hydration nyingine imeanza wakati tunasubiri API.
+      if (myGen !== _hydrateGeneration) {
+        return { ok: false, stale: true };
+      }
+
       const deleted = readDeletedSet();
-      const normalized = rawList
+      const serverNorm = rawList
         .map(norm)
         .filter(Boolean)
         .filter((n) => !deleted.has(String(n.id)));
 
-      // Server ndiyo chanzo cha ukweli. Kubadilisha cache kwa orodha ya
-      // server kunazuia arifa zilizosomwa/kufutwa kwingine (simu, kifaa
-      // kingine) kubaki "unread" milele kwenye cache ya local.
-      const merged = normalized;
+      // ✅ MERGE badala ya replace.
+      const cache = read();
+      const merged = mergeCacheWithServer(cache, serverNorm, deleted);
 
       write(sortNewest(merged));
       writeTimestamp(HYDRATED_AT_KEY);
@@ -286,7 +350,9 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
       }
       return { ok: false, error: err };
     } finally {
-      _notificationsHydratePromise = null;
+      if (myGen === _hydrateGeneration) {
+        _notificationsHydratePromise = null;
+      }
     }
   })();
 
@@ -296,10 +362,8 @@ export async function hydrateNotificationsFromApi({ force = false } = {}) {
 // ============================================================
 // SERVER UNREAD COUNT (admin bell)
 // ============================================================
-// Orodha ya local ni cache ya arifa 100 za mwisho tu. Badge ya admin
-// inatumia idadi halisi kutoka server (`unread-count/?audience=admin`)
-// ili isitegemee cache.
 let _adminSubs = 0;
+let _unreadGeneration = 0;
 
 function readServerUnread() {
   if (typeof window === "undefined") return {};
@@ -313,8 +377,10 @@ function readServerUnread() {
 
 export async function refreshUnreadCounts() {
   if (typeof window === "undefined" || _adminSubs <= 0) return;
+  const myGen = ++_unreadGeneration;
   try {
     const res = await notificationsApi.unreadCount({ audience: "admin" });
+    if (myGen !== _unreadGeneration) return;
     const n = Number(res?.unread_count);
     if (!Number.isFinite(n)) return;
     const cur = readServerUnread();
@@ -348,83 +414,118 @@ export function getUnreadCount(audience) {
 // MUTATIONS
 // ============================================================
 export async function markNotificationReadAsync(id) {
+  // Optimistic: sasisha UI mara moja, rudisha kama server imeshindwa.
+  const before = read();
+  const beforeMatch = before.find((n) => String(n.id) === String(id));
+  const wasRead = beforeMatch?.read;
+  const wasReadAt = beforeMatch?.readAt;
+
+  write(
+    before.map((n) =>
+      String(n.id) === String(id)
+        ? { ...n, read: true, readAt: new Date().toISOString() }
+        : n
+    )
+  );
+
   try {
     await notificationsApi.markRead(id);
-    write(
-      read().map((n) =>
-        String(n.id) === String(id)
-          ? { ...n, read: true, readAt: new Date().toISOString() }
-          : n
-      )
-    );
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
+    // Rudisha hali ya awali.
+    if (beforeMatch) {
+      write(
+        read().map((n) =>
+          String(n.id) === String(id)
+            ? { ...n, read: wasRead, readAt: wasReadAt }
+            : n
+        )
+      );
+    }
     return { ok: false, error: err };
   }
 }
 
 export async function markAllNotificationsReadAsync(audience) {
-  // "admin" -> za admin tu; "user" -> za user tu (si za admin);
-  // vinginevyo (undefined / "all") -> zote.
   const target =
     audience === "admin" ? "admin" : audience === "user" ? "user" : null;
+
+  // Optimistic
+  const before = read();
+  const now = new Date().toISOString();
+  write(
+    before.map((n) => {
+      const match =
+        target === "admin"
+          ? n.audience === "admin"
+          : target === "user"
+            ? n.audience !== "admin"
+            : true;
+      return match ? { ...n, read: true, readAt: now } : n;
+    })
+  );
+
   try {
     await notificationsApi.markAllRead(target ? { audience: target } : undefined);
-    const now = new Date().toISOString();
-    write(
-      read().map((n) => {
-        const match =
-          target === "admin"
-            ? n.audience === "admin"
-            : target === "user"
-              ? n.audience !== "admin"
-              : true;
-        return match ? { ...n, read: true, readAt: now } : n;
-      })
-    );
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
+    // Rudisha hali ya awali.
+    write(before);
     return { ok: false, error: err };
   }
 }
 
+/**
+ * Futa notification moja.
+ *
+ * Cache inafutwa TU baada ya server kuthibitisha — hii inazuia
+ * "inarudi" baada ya hydration ijayo kama server ilishindwa.
+ */
 export async function removeNotificationAsync(id) {
-  markDeleted(id);
-  write(read().filter((n) => String(n.id) !== String(id)));
   try {
     await notificationsApi.hardRemove(id);
+    // Server imethibitisha — sasa futa cache na markDeleted.
+    markDeleted(id);
+    write(read().filter((n) => String(n.id) !== String(id)));
     refreshUnreadCounts();
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err, soft: true };
+    // Server imeshindwa — USIFUTE cache. Notification inabaki.
+    return { ok: false, error: err };
   }
 }
 
+/**
+ * Futa notifications zote za audience fulani.
+ *
+ * Cache inafutwa TU baada ya server kuthibitisha.
+ */
 export async function clearNotificationsAsync(audience) {
   const target = audience || "user";
-  read()
-    .filter((n) =>
-      target === "user" ? n.audience !== "admin" : n.audience === target
-    )
-    .forEach((n) => markDeleted(n.id));
 
-  let serverFailed = false;
   try {
     await notificationsApi.hardRemoveAll({ audience: target });
-  } catch (err) {
-    serverFailed = true;
-  }
+    // Server imethibitisha — sasa futa cache.
+    read()
+      .filter((n) =>
+        target === "user" ? n.audience !== "admin" : n.audience === target
+      )
+      .forEach((n) => markDeleted(n.id));
 
-  const remaining = read().filter((n) => {
-    if (target === "user") return n.audience === "admin";
-    if (target === "admin") return n.audience !== "admin";
-    return n.audience !== target;
-  });
-  write(remaining);
-  refreshUnreadCounts();
-  return { ok: true, soft: serverFailed };
+    const remaining = read().filter((n) => {
+      if (target === "user") return n.audience === "admin";
+      if (target === "admin") return n.audience !== "admin";
+      return n.audience !== target;
+    });
+    write(remaining);
+    refreshUnreadCounts();
+    return { ok: true };
+  } catch (err) {
+    // Server imeshindwa — USIFUTE cache.
+    return { ok: false, error: err };
+  }
 }
 
 export async function notifyAdminAboutDeletion(listing) {
@@ -522,13 +623,15 @@ export function useNotifications(audience, enabled = true) {
 
   let notifications;
   if (audience === "admin") {
-    notifications = sortNewest(all.filter((n) => n.audience === "admin"));
+    notifications = sortNewest(
+      dedupeById(all.filter((n) => n.audience === "admin"))
+    );
   } else if (audience === "user") {
     notifications = sortNewest(
-      all.filter((n) => n.audience === "user" || !n.audience)
+      dedupeById(all.filter((n) => n.audience === "user" || !n.audience))
     );
   } else {
-    notifications = sortNewest(all);
+    notifications = sortNewest(dedupeById(all));
   }
 
   let unreadCount = notifications.filter((n) => !n.read).length;
