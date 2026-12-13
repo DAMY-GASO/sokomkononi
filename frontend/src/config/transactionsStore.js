@@ -256,9 +256,25 @@ function normalizeTransactionRow(raw) {
 // ============================================================
 // HYDRATE FROM API — vyanzo viwili
 // ============================================================
+// FIX: /finance/my-transactions/ inarudisha kurasa (chaguo-msingi 50). Awali
+// ilichukuliwa ukurasa wa kwanza tu, hivyo rekodi za zamani zilipotea na jumla
+// zilikuwa pungufu. Pakia kurasa zote (page_size juu = 200).
+async function _fetchAllFinance() {
+  const first = await financeApi.myTransactions({ page_size: 200 });
+  if (Array.isArray(first) || !first?.next) return first;
+
+  let results = [...(first.results || [])];
+  for (let page = 2; page <= 25; page += 1) {
+    const res = await financeApi.myTransactions({ page_size: 200, page });
+    results = results.concat(res?.results || []);
+    if (!res?.next) break;
+  }
+  return { ...first, results };
+}
+
 async function _hydrateTxImpl() {
   const results = await Promise.allSettled([
-    financeApi.myTransactions(),
+    _fetchAllFinance(),
     transactionsApi.mine(),
   ]);
 
@@ -292,31 +308,18 @@ async function _hydrateTxImpl() {
     .filter(Boolean);
   const normalizedTxAll = txList.map(normalizeTransactionRow).filter(Boolean);
 
-  // FIX: muamala mmoja wa deal (mauzo/ununuzi) unaweza kuja kutoka vyanzo
-  // vyote viwili (finance na lifecycle) na kuhesabiwa mara mbili. Kama
-  // muamala uliokamilika upo tayari kwenye finance (aina sale/purchase), acha
-  // ule wa finance na uondoe wa lifecycle. Hali zinazoendelea (reserved,
-  // inspecting...) haziguswi: zinahitajika na vitendo vya lifecycle.
-  const _financeDealKeys = new Set();
-  normalizedFinance.forEach((t) => {
-    const id = String(t.rawId ?? t.id ?? "");
-    if ((t.type === "sale" || t.type === "purchase") && id) {
-      _financeDealKeys.add(`id:${id}`);
-    }
-    if (/^TXN-\d+$/.test(String(t.ref || ""))) _financeDealKeys.add(`ref:${t.ref}`);
-  });
-  const normalizedTx = normalizedTxAll.filter((t) => {
-    if (t.status !== "completed") return true;
-    const id = String(t.rawId ?? t.id ?? "");
-    return !(
-      _financeDealKeys.has(`id:${id}`) || _financeDealKeys.has(`ref:${t.ref}`)
-    );
-  });
+  // Mauzo/ununuzi (sale/purchase) hutoka lifecycle PEKEE; finance
+  // (/finance/my-transactions/) haina aina hizo, kwa hiyo hakuna nakala
+  // kati ya vyanzo viwili.
+  const normalizedTx = normalizedTxAll;
 
   // Prefix keys so finance txn #5 and deal txn #5 stay distinct.
   const byId = new Map();
   normalizedFinance.forEach((tr) =>
-    byId.set(`fin_${tr.rawId || tr.id}`, { ...tr, _prefix: "fin_" })
+    // FIX: tumia `id` ya finance (lf_5, b_5, r_5, bp_5...) kama key. Awali
+    // raw_id (5) ilitumika, hivyo listing fee #5, boost #5 na reservation #5
+    // ziligongana na moja tu ndiyo iliyobaki.
+    byId.set(`fin_${tr.id ?? tr.rawId}`, { ...tr, _prefix: "fin_" })
   );
   normalizedTx.forEach((tr) =>
     byId.set(`tx_${tr.rawId || tr.id}`, { ...tr, _prefix: "tx_" })
@@ -326,7 +329,10 @@ async function _hydrateTxImpl() {
     const prefix = tr._prefix || "fin_";
     const backendId = tr.rawId || tr.id;
     const { _prefix, ...rest } = tr;
-    return { ...rest, id: `${prefix}${backendId}`, rawId: backendId };
+    // finance: id ya kipekee (lf_5); lifecycle: id ya muamala. rawId = pk ya
+    // namba (kwa API/risiti).
+    const idPart = prefix === "fin_" ? (tr.id ?? backendId) : backendId;
+    return { ...rest, id: `${prefix}${idPart}`, rawId: backendId };
   });
 
   // API moja ikifeli, hifadhi rows za cache za chanzo kilichofeli.
@@ -444,12 +450,20 @@ function _stripPrefix(id) {
 // /transactions/tx_7/... (404) kama UI itapitisha id ya cache.
 const _apiId = (id) => _stripPrefix(id);
 
+// Vitendo vya lifecycle vinahusu miamala ya deal (tx_) PEKEE. Awali utafutaji
+// ulilinganisha pia mistari ya finance kwa rawId, hivyo muamala #5 ungeweza
+// kupata (na kubadilisha) listing fee/boost/reservation #5.
+function _isLifecycle(t) {
+  return t?.origin === "transactions" || String(t?.id ?? "").startsWith("tx_");
+}
+
 function _findTx(id) {
   if (id == null) return null;
   const key = _stripPrefix(id);
   if (!key) return null;
   return (
     readFromStorage().find((t) => {
+      if (!_isLifecycle(t)) return false;
       const tid = _stripPrefix(t.id);
       const traw = _stripPrefix(t.rawId);
       return tid === key || traw === key;
@@ -468,6 +482,7 @@ function _upsertTx(tx) {
 
   const current = readFromStorage();
   const existing = current.find((t) => {
+    if (!_isLifecycle(t)) return false;
     const tid = _stripPrefix(t.id);
     const traw = _stripPrefix(t.rawId);
     return tid === key || traw === key;
@@ -488,6 +503,7 @@ function _upsertTx(tx) {
   }
 
   const list = current.filter((t) => {
+    if (!_isLifecycle(t)) return true; // usiondoe mistari ya finance
     const tid = _stripPrefix(t.id);
     const traw = _stripPrefix(t.rawId);
     return tid !== key && traw !== key;

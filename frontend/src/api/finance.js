@@ -11,5 +11,7 @@ export const financeApi = {
   overviewStats: () => api.get("/finance/overview-stats/"),
   revenue: ({ period = "all", source = "all" } = {}) =>
     api.get(`/finance/revenue/${toQuery({ period, source })}`),
-  myTransactions: () => api.get("/finance/my-transactions/"),
+  // Jibu limepangwa kurasa (page_size chaguo-msingi 50, juu 200).
+  myTransactions: (params = {}) =>
+    api.get(`/finance/my-transactions/${toQuery(params)}`),
 };
