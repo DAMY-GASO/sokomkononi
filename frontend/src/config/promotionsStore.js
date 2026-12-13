@@ -2,10 +2,10 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL v12:
+// KANUNI FINAL v13:
 //  1. Boost → /listings/?is_boosted=true (CHUJA boost zilizoisha muda)
 //  2. Leading → getPublicListings() filter isLeadingListing
-//  3. Advertised → /banners/ filter expiresAt > now
+//  3. Advertised → /banners/ filter expiresAt > now (ACHA active=false)
 //  4. Uhifadhi → /transactions/?type=RESERVATION
 //  5. Success Fee → IDADI ya mali zenye success fee
 //  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
@@ -302,7 +302,7 @@ function normListing(raw, index = 0) {
       raw.boostExpiresAt ||
       raw.listing?.boosted_until ||
       null,
-    // LEADING — MUHIMU: ondoa fields zote za leading
+    // LEADING
     isLeading: Boolean(
       raw.isLeading ||
         raw.is_leading ||
@@ -398,7 +398,6 @@ export function getCampaigns() {
 // ============================================================
 // FETCHERS
 // ============================================================
-// Kila tab inasoma flag yake ya pause; paused_by_admin ndiyo inayotumika na kadi.
 const withPaused = (flag) => (l) => ({
   ...l,
   paused_by_admin: Boolean(l.paused_by_admin || l[flag]),
@@ -436,18 +435,10 @@ async function _fetchBoosted() {
   return [];
 }
 
-// ============================================================
-// LEADING — tumia isLeadingListing (sawa na landing page)
-// ============================================================
 async function _fetchLeading() {
   try {
-    // Hakikisha store ina listings zote
     await mergeListingsFromApi({ page_size: 200, ordering: "-created_at" });
-
-    // Chukua listings zote kutoka store (zilizo-normalize na listingsStore.js)
     const all = getPublicListings();
-
-    // Filter kwa isLeadingListing (sawa na landing page)
     const leading = all.filter(isLeadingListing);
 
     if (typeof console !== "undefined") {
@@ -457,24 +448,8 @@ async function _fetchLeading() {
         "leading:",
         leading.length
       );
-      if (leading.length > 0) {
-        console.log(
-          "[Promotions] leading sample:",
-          leading.slice(0, 3).map((l) => ({
-            id: l.id,
-            title: l.title,
-            isLeading: l.isLeading,
-            is_leading: l.is_leading,
-            is_featured: l.is_featured,
-            leadingUntil: l.leadingUntil,
-            leadingExpiresAt: l.leadingExpiresAt,
-            status: l.status,
-          }))
-        );
-      }
     }
 
-    // Normalize kwa promotionsStore format
     return leading
       .map((l, i) => normListing(l, i))
       .filter(Boolean)
@@ -487,20 +462,23 @@ async function _fetchLeading() {
   }
 }
 
+// ✅ MAREKEBISHO: Acha banners zenye active=false (zinaweza ku-resume)
 async function _fetchAdvertised() {
   try {
     const bannersData = await api.get("/banners/?page_size=100");
     const banners = asList(bannersData);
     if (banners.length === 0) return [];
 
+    const now = Date.now();
+
+    // ✅ Chuja banners zilizoisha muda TU — acha active=false
     const activeBanners = banners.filter((b) => {
-      // Banner iliyofutwa na admin (active=false) haihesabiwi, hata kama
-      // tarehe yake ya kuisha bado haijafika.
-      if (b.active === false) return false;
       const expiresAt =
         b.expiresAt || b.expires_at || b.end_date || b.expiry_date;
-      if (!expiresAt) return true;
-      return isFutureDate(expiresAt);
+      if (!expiresAt) return true; // hakuna tarehe = haiwezi kuisha
+      const until = new Date(expiresAt).getTime();
+      if (Number.isNaN(until)) return true;
+      return until > now;
     });
 
     if (activeBanners.length === 0) return [];
@@ -520,7 +498,17 @@ async function _fetchAdvertised() {
       .map((l, i) => normListing(l, i))
       .filter(Boolean)
       .filter((l) => !isTestData(l))
-      .map(withPaused("banner_paused_by_admin"));
+      .map((b) => {
+        // ✅ Ongeza `active` na `paused_by_admin` kutoka banner
+        const banner = activeBanners.find(
+          (bn) => String(bn.listingId || bn.listing_id) === String(b.id)
+        );
+        return {
+          ...b,
+          active: banner?.active !== false,
+          paused_by_admin: banner?.active === false,
+        };
+      });
   } catch {
     return [];
   }
@@ -547,9 +535,6 @@ async function _fetchReservations() {
   return [];
 }
 
-// ============================================================
-// SUCCESS FEE COUNT
-// ============================================================
 async function _fetchSuccessFeeCount() {
   const candidates = [
     "/transactions/?type=SUCCESS_FEE&page_size=200",
@@ -591,9 +576,6 @@ async function _fetchSuccessFeeCount() {
   return 0;
 }
 
-// ============================================================
-// LISTING FEE COUNT
-// ============================================================
 async function _fetchListingFeeCount() {
   const candidates = [
     "/transactions/?type=LISTING_FEE&page_size=200",
@@ -620,18 +602,6 @@ async function _fetchListingFeeCount() {
             "filtered:", filtered.length,
             "blacklist:", LEGACY_LISTING_FEE_IDS
           );
-          if (list.length > 0) {
-            console.log(
-              "[Promotions] listingFee items (raw):",
-              list.map((r) => ({
-                id: r.id,
-                title: r.title,
-                date: r.date || r.created_at || r.createdAt,
-                status: r.status,
-                isBlacklisted: LEGACY_LISTING_FEE_IDS.includes(Number(r.id)),
-              }))
-            );
-          }
         }
         return filtered.length;
       }

@@ -166,6 +166,28 @@ function PromotionCard({
   const isBooking = typeKey === "reservation";
   const buyer = safeStr(listing.buyer_name, "");
 
+  // ✅ Kwa advertisements, onyesha expiresAt
+  const isAdvertisement = typeKey === "advertise";
+  const expiresAt = listing.expiresAt;
+  const expiresIn3Days =
+    isAdvertisement &&
+    expiresAt &&
+    new Date(expiresAt).getTime() - Date.now() < 3 * 86400000 &&
+    new Date(expiresAt).getTime() > Date.now();
+
+  // ✅ timeAgo inaweza kushindwa kwa tarehe za baadaye — hesabu mwenyewe
+  const formatExpires = () => {
+    if (!expiresAt) return "";
+    const diff = new Date(expiresAt).getTime() - Date.now();
+    if (diff <= 0) {
+      return t("Imeisha", "Expired");
+    }
+    const days = Math.ceil(diff / 86400000);
+    if (days <= 0) return t("Inaisha leo", "Expires today");
+    if (days === 1) return t("Inaisha kesho", "Expires tomorrow");
+    return t(`Inaisha siku ${days}`, `Expires in ${days}d`);
+  };
+
   return (
     <div
       style={{
@@ -218,7 +240,18 @@ function PromotionCard({
                   : REFUND_STATUS_META[refund.status].en}
               </span>
             )}
-            {isUrgent && !isPaused && (
+            {isUrgent && !isPaused && !isAdvertisement && (
+              <span
+                style={{
+                  background: "rgba(193,80,46,0.14)",
+                  color: COLORS.rust,
+                }}
+                className="text-xs font-bold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap"
+              >
+                {t("Inaisha Hivi Karibuni", "Expiring Soon")}
+              </span>
+            )}
+            {expiresIn3Days && (
               <span
                 style={{
                   background: "rgba(193,80,46,0.14)",
@@ -271,7 +304,7 @@ function PromotionCard({
           )}
         </div>
 
-        {listing.daysRemaining != null && !isPaused && !isBooking && (
+        {listing.daysRemaining != null && !isPaused && !isBooking && !isAdvertisement && (
           <div className="text-right shrink-0">
             <p
               style={{
@@ -287,13 +320,28 @@ function PromotionCard({
           </div>
         )}
 
-        {listing.date && (
+        {/* ✅ Kwa advertisements, onyesha expiresAt */}
+        {isAdvertisement && expiresAt ? (
+          <div className="text-right shrink-0">
+            <p
+              className="text-xs whitespace-nowrap"
+              style={{
+                color: expiresIn3Days ? COLORS.rust : "var(--text-muted)",
+              }}
+              title={new Date(expiresAt).toLocaleString(
+                lang === "sw" ? "sw-TZ" : "en-US"
+              )}
+            >
+              {formatExpires()}
+            </p>
+          </div>
+        ) : listing.date ? (
           <div className="text-right shrink-0">
             <p className="text-xs text-muted whitespace-nowrap">
               {timeAgo(listing.date, lang)}
             </p>
           </div>
-        )}
+        ) : null}
       </div>
 
       {showActions && (
@@ -1020,9 +1068,6 @@ export default function PromotionsSection() {
     }
   };
 
-  // ============================================================
-  // TABS — 7 (Boost, Matangazo, Leading, Uhifadhi, Success Fee, Listing Fee, Kampeni)
-  // ============================================================
   const TABS = [
     {
       key: "boost",
@@ -1075,9 +1120,6 @@ export default function PromotionsSection() {
     },
   ];
 
-  // ============================================================
-  // TAB CONTENT
-  // ============================================================
   const renderTabContent = () => {
     const promoListProps = (type) => ({
       lang,
@@ -1191,7 +1233,6 @@ export default function PromotionsSection() {
       );
     }
 
-    // Success Fee — COUNT ONLY
     if (activeTab === "success") {
       return (
         <CountOnlyCard
@@ -1202,7 +1243,6 @@ export default function PromotionsSection() {
       );
     }
 
-    // Listing Fee — COUNT ONLY
     if (activeTab === "listing") {
       return (
         <CountOnlyCard
@@ -1284,9 +1324,6 @@ export default function PromotionsSection() {
     return null;
   };
 
-  // ============================================================
-  // RENDER
-  // ============================================================
   return (
     <div className="w-full max-w-7xl mx-auto min-w-0 overflow-hidden">
       <div className="flex items-start justify-between gap-2 mb-4 w-full min-w-0">
@@ -1329,7 +1366,6 @@ export default function PromotionsSection() {
         </div>
       )}
 
-      {/* Stats — 6 */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3 mb-5 w-full">
         <StatBox
           label={t("Boost", "Boost")}
@@ -1369,7 +1405,6 @@ export default function PromotionsSection() {
         />
       </div>
 
-      {/* Tabs */}
       <div className="flex justify-start sm:justify-center gap-2 mb-4 overflow-x-auto pb-2 w-full min-w-0">
         {TABS.map(({ key, label, icon: Icon, count, color }) => {
           const isActive = activeTab === key;
