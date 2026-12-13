@@ -1,0 +1,25 @@
+{
+  "name": "SokoMkononi",
+  "description": "Soko la mtandaoni Tanzania la kununua na kuuza nyumba, viwanja, magari na mali nyingine kwa usalama kupitia Deal Room.",
+  "url": "https://www.sokomkononi.co.tz/",
+  "provider": {
+    "name": "DamyGaso Tech Solutions",
+    "url": "https://www.sokomkononi.co.tz/"
+  },
+  "languages": ["sw", "en"],
+  "country": "TZ",
+  "resources": [
+    {
+      "type": "documentation",
+      "name": "llms.txt",
+      "url": "https://www.sokomkononi.co.tz/llms.txt",
+      "mediaType": "text/markdown"
+    },
+    {
+      "type": "website",
+      "name": "SokoMkononi",
+      "url": "https://www.sokomkononi.co.tz/",
+      "mediaType": "text/html"
+    }
+  ]
+}

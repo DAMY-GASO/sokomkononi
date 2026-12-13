@@ -838,7 +838,7 @@ export default function ModerationSection() {
 
     // ── Action buttons kwa kila status ──────────────────────
   const renderActions = (listing, fullWidth = false) => {
-    const status = normalizeStatus(listing.status);
+    const status = statusOf(listing);
     const isBusy = !!busy[listing.id];
     const currentAction = busy[listing.id];
 
@@ -847,64 +847,6 @@ export default function ModerationSection() {
     const payLabel = isFree
       ? t("Idhinisha (Bure)", "Approve (Free)")
       : t("Omba Malipo", "Request Pay");
-
-    // Pending — admin ana chaguo 3
-    if (status === "in_review") {
-      return (
-        <div
-          className={`flex flex-wrap gap-2 ${
-            fullWidth ? "w-full" : "justify-end"
-          }`}
-        >
-          <button
-            onClick={() => openRequestEditModal(listing.id)}
-            disabled={isBusy}
-            style={{ color: COLORS.goldInk }}
-            className={`inline-flex items-center justify-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-hairline hover:bg-gold/10 disabled:opacity-50 ${
-              fullWidth ? "flex-1" : ""
-            }`}
-          >
-            {currentAction === "request_edit" ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <Pencil size={14} />
-            )}
-            {t("Omba Uhariri", "Request Edit")}
-          </button>
-          <button
-            onClick={() => openRejectModal(listing.id)}
-            disabled={isBusy}
-            style={{ color: COLORS.rust }}
-            className={`inline-flex items-center justify-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-hairline hover:bg-rust/10 disabled:opacity-50 ${
-              fullWidth ? "flex-1" : ""
-            }`}
-          >
-            {currentAction === "reject" ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <XCircle size={14} />
-            )}
-            {t("Kataa", "Reject")}
-          </button>
-          <button
-            onClick={() => openRequestPaymentModal(listing.id, isFree)}
-            disabled={isBusy}
-            style={{ color: COLORS.green }}
-            className={`inline-flex items-center justify-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-hairline hover:bg-green/10 disabled:opacity-50 ${
-              fullWidth ? "flex-1" : ""
-            }`}
-          >
-            {currentAction === "request_payment" ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <PayIcon size={14} />
-            )}
-            {payLabel}
-          </button>
-          <ManageImagesBtn listing={listing} fullWidth={fullWidth} />
-        </div>
-      );
-    }
 
     // PENDING_APPROVAL — mpya, admin anakagua kwanza
     if (status === "pending_approval") {

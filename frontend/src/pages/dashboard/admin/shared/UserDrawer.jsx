@@ -85,7 +85,11 @@ function RefundSection({ refund, lang, onComplete, onFail, busy }) {
           {formatTZS(refund.amountPaid)}
         </p>
         <p className="text-xs text-muted mt-1">
-          {refund.promotionType} #{refund.promotionId}
+          {String(refund.promotionType || "").toUpperCase() === "LISTING_FEE"
+            ? `${t("Ada ya tangazo", "Listing fee")}${
+                refund.listingId ? ` #${refund.listingId}` : ""
+              }`
+            : `${refund.promotionType} #${refund.promotionId}`}
         </p>
       </div>
 

@@ -27,6 +27,7 @@ import {
   completeRefundAsync,
   failRefundAsync,
 } from "../../../../config/refundsStore.js";
+import { api } from "../../../../api/client.js";
 import UserDrawer from "../shared/UserDrawer.jsx";
 import { downloadRefundReceipt } from "./refundReceipt.js";
 
@@ -39,6 +40,9 @@ const STATUS_FILTERS = [
   { key: "paid", label: { sw: "Zimelipwa", en: "Paid" } },
   { key: "failed", label: { sw: "Zimeshindwa", en: "Failed" } },
 ];
+
+const isListingFee = (r) =>
+  String(r?.promotionType || "").toUpperCase() === "LISTING_FEE";
 
 function matchesFilter(status, filterKey) {
   if (filterKey === "all") return true;
@@ -136,7 +140,11 @@ function RefundCard({ refund, lang, onComplete, onFail, onOpen, isBusy }) {
               style={{ background: "rgba(1,25,87,0.08)", color: COLORS.night }}
               className="text-xs font-bold px-2 py-0.5 rounded-full uppercase"
             >
-              {refund.promotionType} #{refund.promotionId}
+              {isListingFee(refund)
+                ? `${t("Ada ya tangazo", "Listing fee")}${
+                    refund.listingId ? ` #${refund.listingId}` : ""
+                  }`
+                : `${refund.promotionType} #${refund.promotionId}`}
             </span>
             <StatusBadge status={refund.status} lang={lang} />
           </div>
@@ -259,6 +267,9 @@ export default function RefundsSection() {
   const [confirmComplete, setConfirmComplete] = useState(null);
   const [confirmFail, setConfirmFail] = useState(null);
   const [selectedRefund, setSelectedRefund] = useState(null);
+  // null = fomu imefungwa
+  const [feeForm, setFeeForm] = useState(null);
+  const [creating, setCreating] = useState(false);
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
@@ -292,7 +303,8 @@ export default function RefundsSection() {
           r.userPhone?.toLowerCase().includes(q) ||
           r.promotionType?.toLowerCase().includes(q) ||
           r.refundReference?.toLowerCase().includes(q) ||
-          String(r.promotionId).includes(q)
+          String(r.promotionId).includes(q) ||
+          String(r.listingId ?? "").includes(q)
       );
     }
 
@@ -370,6 +382,46 @@ export default function RefundsSection() {
     }
   };
 
+  const feeFormValid =
+    Number(feeForm?.listingId) > 0 && (feeForm?.reason || "").trim().length >= 5;
+
+  const handleCreateFeeRefund = async (e) => {
+    e.preventDefault();
+    if (!feeFormValid || creating) return;
+    setCreating(true);
+    setFeeForm((f) => ({ ...f, error: "" }));
+    try {
+      await api.post("/payments/refunds/listing-fee/", {
+        listing_id: Number(feeForm.listingId),
+        reason: feeForm.reason.trim(),
+      });
+    } catch (err) {
+      const detail = err?.data?.error?.detail ?? err?.data?.detail;
+      const fallback = t(
+        "Imeshindwa kuunda rejesho.",
+        "Failed to create the refund."
+      );
+      // Ujumbe wa backend ni wa Kiswahili
+      const message =
+        lang === "sw"
+          ? (typeof detail === "string" && detail) || err?.message || fallback
+          : fallback;
+      setFeeForm((f) => ({ ...f, error: message }));
+      setCreating(false);
+      return;
+    }
+    setCreating(false);
+    setFeeForm(null);
+    setStatusFilter("not_paid");
+    toast.success(
+      t(
+        "Rejesho limeundwa. Mlipe mteja, kisha bonyeza \"Nimelipa\".",
+        "Refund created. Pay the customer, then click \"I've Paid\"."
+      )
+    );
+    await handleRefresh();
+  };
+
   // ── Render ──────────────────────────────────────────────
   return (
     <div className="w-full max-w-7xl mx-auto min-w-0">
@@ -412,6 +464,15 @@ export default function RefundsSection() {
             )}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setFeeForm({ listingId: "", reason: "", error: "" })}
+          style={{ background: COLORS.night, color: COLORS.sand }}
+          className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg shrink-0"
+        >
+          <CreditCard size={14} />
+          {t("Rudisha Ada ya Tangazo", "Refund Listing Fee")}
+        </button>
         <button
           onClick={handleRefresh}
           disabled={refreshing}
@@ -517,6 +578,69 @@ export default function RefundsSection() {
           onFail={() => setConfirmFail(selectedRefund)}
           onClose={() => setSelectedRefund(null)}
         />
+      )}
+
+      {/* Fomu ya rejesho la ada ya tangazo */}
+      {feeForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+          <form
+            onSubmit={handleCreateFeeRefund}
+            className="bg-card rounded-2xl max-w-sm w-full p-6 flex flex-col gap-3"
+          >
+            <h3 className="text-lg font-bold text-primary text-center">
+              {t("Rudisha Ada ya Tangazo", "Refund Listing Fee")}
+            </h3>
+            <p className="text-xs text-secondary text-center">
+              {t(
+                "Hii inaunda rekodi ya rejesho tu. Pesa unamtumia mteja mwenyewe.",
+                "This only creates a refund record. You send the money yourself."
+              )}
+            </p>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-primary">
+              {t("Namba ya tangazo (ID)", "Listing ID")}
+              <input
+                type="number"
+                min="1"
+                value={feeForm.listingId}
+                onChange={(e) => setFeeForm((f) => ({ ...f, listingId: e.target.value }))}
+                className="rounded-lg border border-hairline bg-card px-3 py-2 text-sm font-normal outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-primary">
+              {t("Sababu (herufi 5+)", "Reason (5+ characters)")}
+              <textarea
+                rows={3}
+                value={feeForm.reason}
+                onChange={(e) => setFeeForm((f) => ({ ...f, reason: e.target.value }))}
+                className="rounded-lg border border-hairline bg-card px-3 py-2 text-sm font-normal outline-none resize-none"
+              />
+            </label>
+            {feeForm.error && (
+              <p className="text-xs font-semibold" style={{ color: COLORS.rust }}>
+                {feeForm.error}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setFeeForm(null)}
+                disabled={creating}
+                className="flex-1 py-2.5 border border-hairline rounded-lg text-sm font-semibold text-secondary disabled:opacity-50"
+              >
+                {t("Ghairi", "Cancel")}
+              </button>
+              <button
+                type="submit"
+                disabled={!feeFormValid || creating}
+                style={{ background: COLORS.night, color: COLORS.sand }}
+                className="flex-1 py-2.5 rounded-lg text-sm font-semibold disabled:opacity-60 flex items-center justify-center gap-1.5"
+              >
+                {creating && <Loader2 size={14} className="animate-spin" />}
+                {t("Unda Rejesho", "Create Refund")}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Complete Confirm Modal */}

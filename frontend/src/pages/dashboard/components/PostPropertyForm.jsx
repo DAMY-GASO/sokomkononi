@@ -151,21 +151,27 @@ function cleanPriceInput(v) {
 }
 
 // errMsg — imara zaidi (inashughulikia format zote za backend)
+function errText(v) {
+  if (v == null || v === "") return "";
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) return v.map(errText).filter(Boolean).join(" ");
+  if (typeof v === "object") {
+    return errText(v.detail ?? v.message ?? Object.values(v));
+  }
+  return String(v);
+}
+
 function errMsg(e) {
   if (!e) return null;
   if (typeof e === "string") return e;
 
   if (e?.data) {
     if (typeof e.data === "string") return e.data;
-    if (e.data.detail) {
-      return typeof e.data.detail === "string"
-        ? e.data.detail
-        : JSON.stringify(e.data.detail);
-    }
+    if (e.data.detail) return errText(e.data.detail);
     if (e.data.error) {
       if (typeof e.data.error === "string") return e.data.error;
-      if (e.data.error.message) return String(e.data.error.message);
-      if (e.data.error.detail) return String(e.data.error.detail);
+      if (e.data.error.message) return errText(e.data.error.message);
+      if (e.data.error.detail) return errText(e.data.error.detail);
     }
     if (e.data.message) {
       return typeof e.data.message === "string"
@@ -391,6 +397,19 @@ export default function PostPropertyForm({
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
+  // Backend: RESERVED/SOLD haziruhusu kubadilisha jina wala bei; maudhui ya
+  // LIVE/PAUSED yakibadilishwa, tangazo linarudi kwa admin.
+  const editStatus = isEdit ? String(initialData.status || "").toLowerCase() : "";
+  const titlePriceLocked = editStatus === "reserved" || editStatus === "sold";
+  const willBeReviewed = editStatus === "live" || editStatus === "paused";
+  const lockedText = t(
+    "Haibadiliki kwa tangazo lenye reservation au lililouzwa.",
+    "Cannot be changed on a reserved or sold listing."
+  );
+  // `=== false` pekee: kama taarifa haipo, usimzuie mtumiaji.
+  const emailUnverified =
+    !isEdit && (user?.emailVerified === false || user?.email_verified === false);
+
   useEffect(() => {
     if (!isEdit || categoryKey || !categories.length) return;
     const f = categories.find(
@@ -500,7 +519,9 @@ export default function PostPropertyForm({
   }, []);
 
   const categoryFeeConfig = categoryKey ? getListingFeeConfig(categoryKey) : null;
-  const listingFeeDisabled = categoryFeeConfig ? categoryFeeConfig.isActive === false : true;
+  // Kabla config haijapakiwa usichukulie kwamba ni bure.
+  const listingFeeDisabled =
+    feeConfigLoaded && (categoryFeeConfig ? categoryFeeConfig.isActive === false : true);
 
   const selectedBundle = listingBundles.find((b) => b.id === bundleId);
 
@@ -711,11 +732,19 @@ export default function PostPropertyForm({
     setCropQueue((q) => q.slice(1));
   };
   const handleCropSkip = () => setCropQueue((q) => q.slice(1));
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const revokeBlob = (url) => {
+    if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+  };
+  useEffect(() => () => photosRef.current.forEach((p) => revokeBlob(p.url)), []);
+
   const removePhoto = (i) => {
     const x = photos[i];
     if (!x) return;
     if (x.existing && x.id == null) return;
     if (x.existing && x.id != null) setRemovedIds((r) => [...r, x.id]);
+    revokeBlob(x.url);
     setPhotos((p) => p.filter((_, idx) => idx !== i));
   };
   const setExtraField = (k, v) => setExtra((e) => ({ ...e, [k]: v }));
@@ -758,7 +787,8 @@ export default function PostPropertyForm({
     requiredFilled &&
     (photosOptional || photos.length > 0) &&
     !submitting &&
-    !duplicateWarning;
+    !duplicateWarning &&
+    !emailUnverified;
 
   const chooseCategory = (key) => {
     if (isEdit) return;
@@ -816,6 +846,7 @@ export default function PostPropertyForm({
     setCategoryKey(null);
     setCategoryMode(null);
     setLoc({ mkoa: "", wilaya: "", eneo: "" });
+    photos.forEach((p) => revokeBlob(p.url));
     setPhotos([]);
     setBase({
       title: "",
@@ -862,9 +893,12 @@ export default function PostPropertyForm({
     // FIX W3: EDIT MODE — maandishi KABLA ya picha
     if (isEdit) {
       const payload = {
-        title: effectiveTitle,
+        // Zikiwa zimefungwa, tuma thamani asili (bila kuzungusha bei).
+        title: titlePriceLocked ? initialData.title : effectiveTitle,
         description: [base.description.trim(), buildSummary()].filter(Boolean).join("\n\n"),
-        price: Number(cleanPriceInput(base.price)) || 0,
+        price: titlePriceLocked
+          ? initialData.price
+          : Number(cleanPriceInput(base.price)) || 0,
         location: locationString,
         latitude: lat,
         longitude: lng,
@@ -1594,6 +1628,29 @@ export default function PostPropertyForm({
         />
       )}
       <div className="max-w-2xl mx-auto">
+        {(willBeReviewed || emailUnverified) && (
+          <div
+            className="mx-auto mb-4 max-w-xl rounded-2xl border px-4 py-3 flex items-start gap-2.5 text-sm"
+            style={{
+              background: "rgba(254,164,6,0.10)",
+              borderColor: "rgba(254,164,6,0.4)",
+              color: COLORS.goldText,
+            }}
+          >
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+            <p>
+              {emailUnverified
+                ? t(
+                    "Thibitisha barua pepe yako kwanza ili uweze kuweka tangazo.",
+                    "Verify your email before you can post a listing."
+                  )
+                : t(
+                    "Ukibadilisha maudhui au picha, tangazo litatoka sokoni hadi admin alikague tena.",
+                    "If you change the content or photos, the listing goes offline until an admin reviews it again."
+                  )}
+            </p>
+          </div>
+        )}
         {!isEdit && duplicateNotice && (
           <div
             className="mx-auto mb-4 max-w-xl rounded-2xl border px-4 py-3 text-xs leading-relaxed"
@@ -1929,7 +1986,8 @@ export default function PostPropertyForm({
 
             <Field label={`${titleLabel[lang] || titleLabel.sw} *`}>
               <input
-                className={inputCls}
+                className={`${inputCls} disabled:opacity-60`}
+                disabled={titlePriceLocked}
                 placeholder={
                   suggestedTitle
                     ? t(`mfano: ${suggestedTitle}`, `e.g. ${suggestedTitle}`)
@@ -1938,6 +1996,9 @@ export default function PostPropertyForm({
                 value={base.title}
                 onChange={(e) => setBase({ ...base, title: e.target.value })}
               />
+              {titlePriceLocked && (
+                <span className="text-xs text-secondary">{lockedText}</span>
+              )}
               {suggestedTitle && !base.title.trim() && (
                 <span className="text-xs text-secondary">
                   {t("Kidokezo", "Hint")}: <b>{suggestedTitle}</b> —{" "}
@@ -2037,12 +2098,16 @@ export default function PostPropertyForm({
               <input
                 type="text"
                 inputMode="numeric"
-                className={inputCls}
+                className={`${inputCls} disabled:opacity-60`}
+                disabled={titlePriceLocked}
                 placeholder={t("mfano: 85,000,000", "e.g. 85,000,000")}
                 value={formatPriceInput(base.price)}
                 onChange={(e) => setBase({ ...base, price: cleanPriceInput(e.target.value) })}
               />
-              {priceMeta.optional && (
+              {titlePriceLocked && (
+                <span className="text-xs text-secondary">{lockedText}</span>
+              )}
+              {priceMeta.optional && !titlePriceLocked && (
                 <span className="text-xs text-secondary">
                   {t("Hiari — acha wazi kama inajadiliwa.", "Optional — leave empty if negotiable.")}
                 </span>

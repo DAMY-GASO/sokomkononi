@@ -26,16 +26,25 @@ export function buildRefundReceiptHtml(refund, lang, formatMoney) {
   const money = formatMoney ? formatMoney(refund.amountPaid) : refund.amountPaid;
   const ref = refund.refundReference || `REF-${refund.id}`;
 
+  const type = String(refund.promotionType || "").toUpperCase();
+  // Ada ya tangazo: onyesha namba ya tangazo, si ID ya rekodi ya ada
+  const item =
+    type === "LISTING_FEE"
+      ? [
+          t("Aina", "Type"),
+          `${t("Ada ya tangazo", "Listing fee")}${
+            refund.listingId ? ` #${refund.listingId}` : ""
+          }`,
+        ]
+      : [t("Promotion", "Promotion"), `${type} #${refund.promotionId}`];
+
   const rows = [
     [t("Namba ya Rejesho", "Refund Reference"), ref],
     [t("Hali", "Status"), t("Imelipwa", "Paid")],
     [t("Mtumiaji", "User"), refund.userName || `User #${refund.userId}`],
     [t("Simu", "Phone"), refund.userPhone],
     [t("Barua pepe", "Email"), refund.userEmail],
-    [
-      t("Promotion", "Promotion"),
-      `${String(refund.promotionType || "").toUpperCase()} #${refund.promotionId}`,
-    ],
+    item,
     [t("Sababu", "Reason"), refund.reason],
     [t("Njia ya malipo", "Payment method"), refund.method],
     [t("Iliombwa", "Requested"), fmtDate(refund.createdAt, lang)],

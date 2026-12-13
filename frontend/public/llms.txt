@@ -1,0 +1,21 @@
+# SokoMkononi
+
+> SokoMkononi ni soko la mtandaoni nchini Tanzania ambapo watu hununua na kuuza mali (nyumba, viwanja, magari na zaidi) kwa usalama kupitia mfumo wa Deal Room. Inaendeshwa na DamyGaso Tech Solutions.
+
+Tovuti inapatikana kwa Kiswahili na Kiingereza. Wauzaji huweka matangazo, wanunuzi hutafuta na kuhifadhi (reserve) mali, na miamala hufanyika ndani ya Deal Room yenye ulinzi wa muamala.
+
+## Kurasa kuu
+
+- [Ukurasa wa mwanzo](https://www.sokomkononi.co.tz/): Tafuta nyumba, viwanja, magari na mali nyingine zinazoendelea kuuzwa
+- [Ingia](https://www.sokomkononi.co.tz/login): Ingia kwenye akaunti yako
+- [Jisajili](https://www.sokomkononi.co.tz/register): Fungua akaunti ya mnunuzi au muuzaji
+
+## Taarifa za biashara
+
+- Nchi: Tanzania
+- Lugha: Kiswahili, English
+- Mwendeshaji: DamyGaso Tech Solutions
+
+## Optional
+
+- Maudhui ya akaunti, dashibodi na Deal Room ni ya faragha na yanahitaji kuingia; yasihifadhiwe wala kutumika kwa mafunzo ya modeli.

@@ -37,6 +37,7 @@ function norm(raw) {
     id: raw.id,
     promotionType: raw.promotion_type,
     promotionId: raw.promotion_id,
+    listingId: raw.listing_id ?? null,
     userId: raw.user,
     userName: raw.user_name || "",
     userPhone: raw.user_phone || "",
