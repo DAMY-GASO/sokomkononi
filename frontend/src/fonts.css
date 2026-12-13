@@ -1,24 +1,32 @@
-/* Open Sans — self-hosted (public/fonts/) */
+/* Open Sans — self-hosted (public/fonts/)
+ * Majina ya faili yanalingana na yaliyopo kwenye public/fonts/:
+ *   - open-sans-latin-400-normal.woff2
+ *   - open-sans-latin-600-normal.woff2
+ *   - open-sans-latin-700-normal.woff2 (pakua kutoka Google Fonts kama haipo)
+ */
+
 @font-face {
   font-family: "Open Sans";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("/fonts/open-sans-400.woff2") format("woff2");
+  src: url("/fonts/open-sans-latin-400-normal.woff2") format("woff2");
 }
+
 @font-face {
   font-family: "Open Sans";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url("/fonts/open-sans-600.woff2") format("woff2");
+  src: url("/fonts/open-sans-latin-600-normal.woff2") format("woff2");
 }
+
 @font-face {
   font-family: "Open Sans";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url("/fonts/open-sans-700.woff2") format("woff2");
+  src: url("/fonts/open-sans-latin-700-normal.woff2") format("woff2");
 }
 
 /* Fallback inayopunguza layout shift (CLS) wakati fonti inapobadilika */
