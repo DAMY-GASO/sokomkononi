@@ -175,15 +175,18 @@ function PromotionCard({
     new Date(expiresAt).getTime() - Date.now() < 3 * 86400000 &&
     new Date(expiresAt).getTime() > Date.now();
 
-  // ✅ timeAgo inaweza kushindwa kwa tarehe za baadaye — hesabu mwenyewe
+  // ✅ Shughulikia tarehe zote (zilizopita na za baadaye)
   const formatExpires = () => {
     if (!expiresAt) return "";
     const diff = new Date(expiresAt).getTime() - Date.now();
     if (diff <= 0) {
-      return t("Imeisha", "Expired");
+      const days = Math.abs(Math.floor(diff / 86400000));
+      if (days === 0) return t("Imeisha leo", "Expired today");
+      if (days === 1) return t("Imeisha jana", "Expired yesterday");
+      return t(`Imeisha siku ${days}`, `Expired ${days}d ago`);
     }
     const days = Math.ceil(diff / 86400000);
-    if (days <= 0) return t("Inaisha leo", "Expires today");
+    if (days === 0) return t("Inaisha leo", "Expires today");
     if (days === 1) return t("Inaisha kesho", "Expires tomorrow");
     return t(`Inaisha siku ${days}`, `Expires in ${days}d`);
   };
@@ -1175,7 +1178,7 @@ export default function PromotionsSection() {
               {...promoListProps("advertise")}
               refund={refundFor("advertise", l)}
               isBusy={isListingBusy(l.id)}
-              isPaused={l.paused_by_admin || l.active === false}
+              isPaused={l.paused_by_admin === true}
             />
           ))}
         </div>

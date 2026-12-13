@@ -2,10 +2,12 @@
 // ============================================================
 // promotionsStore.js — API-only
 //
-// KANUNI FINAL v13:
+// KANUNI FINAL v14:
 //  1. Boost → /listings/?is_boosted=true (CHUJA boost zilizoisha muda)
 //  2. Leading → getPublicListings() filter isLeadingListing
 //  3. Advertised → /banners/ filter expiresAt > now (ACHA active=false)
+//     - paused_by_admin inasomwa kutoka banner
+//     - expiresAt inasomwa kutoka banner
 //  4. Uhifadhi → /transactions/?type=RESERVATION
 //  5. Success Fee → IDADI ya mali zenye success fee
 //  6. Listing Fee → IDADI ya mali zilizolipiwa listing fee
@@ -268,7 +270,7 @@ function normListing(raw, index = 0) {
     paused_by_admin: Boolean(
       raw.paused_by_admin || raw.pausedByAdmin || raw.listing?.paused_by_admin
     ),
-    // Flags za pause kwa kila aina ya promotion (zinatoka backend kwa token ya staff)
+    // Flags za pause kwa kila aina ya promotion
     boost_paused_by_admin: Boolean(
       raw.boost_paused_by_admin || raw.boostPausedByAdmin
     ),
@@ -330,6 +332,7 @@ function normListing(raw, index = 0) {
       raw.expires_at ||
       raw.end_date ||
       raw.expiry_date ||
+      raw.listing?.expires_at ||
       null,
   };
 }
@@ -417,7 +420,6 @@ async function _fetchBoosted() {
       if (list.length > 0) {
         const filtered = normListingList(list, null, { excludeTest: true })
           .filter((l) => l.isBoosted || l.boostedUntil)
-          // ✅ Chuja boost zilizoisha muda — zisihesabiwe kama "zipo"
           .filter((l) => {
             if (!l.boostedUntil) return false;
             const until = new Date(l.boostedUntil).getTime();
@@ -462,7 +464,7 @@ async function _fetchLeading() {
   }
 }
 
-// ✅ MAREKEBISHO: Acha banners zenye active=false (zinaweza ku-resume)
+// ✅ MAREKEBISHO: soma paused_by_admin na expiresAt kutoka banner
 async function _fetchAdvertised() {
   try {
     const bannersData = await api.get("/banners/?page_size=100");
@@ -471,11 +473,11 @@ async function _fetchAdvertised() {
 
     const now = Date.now();
 
-    // ✅ Chuja banners zilizoisha muda TU — acha active=false
+    // ✅ Chuja banners zilizoisha muda TU — acha active=false na paused
     const activeBanners = banners.filter((b) => {
       const expiresAt =
         b.expiresAt || b.expires_at || b.end_date || b.expiry_date;
-      if (!expiresAt) return true; // hakuna tarehe = haiwezi kuisha
+      if (!expiresAt) return true;
       const until = new Date(expiresAt).getTime();
       if (Number.isNaN(until)) return true;
       return until > now;
@@ -495,20 +497,31 @@ async function _fetchAdvertised() {
 
     return listings
       .filter((l) => bannerListingIds.has(String(l.id)))
-      .map((l, i) => normListing(l, i))
-      .filter(Boolean)
-      .filter((l) => !isTestData(l))
-      .map((b) => {
-        // ✅ Ongeza `active` na `paused_by_admin` kutoka banner
+      .map((l, i) => {
+        const normalized = normListing(l, i);
+        if (!normalized) return null;
+
         const banner = activeBanners.find(
-          (bn) => String(bn.listingId || bn.listing_id) === String(b.id)
+          (bn) =>
+            String(bn.listingId || bn.listing_id) === String(l.id) ||
+            String(bn.listing?.id) === String(l.id)
         );
+
         return {
-          ...b,
+          ...normalized,
           active: banner?.active !== false,
-          paused_by_admin: banner?.active === false,
+          paused_by_admin: banner?.paused_by_admin === true,  // ✅
+          expiresAt:
+            banner?.expiresAt ||
+            banner?.expires_at ||
+            banner?.end_date ||
+            banner?.expiry_date ||
+            normalized.expiresAt ||
+            null,
         };
-      });
+      })
+      .filter(Boolean)
+      .filter((l) => !isTestData(l));
   } catch {
     return [];
   }
