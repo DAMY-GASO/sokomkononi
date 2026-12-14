@@ -49,8 +49,21 @@ export default function PendingPurchasePanel({
       await cancelPendingPurchase(module, pending.id);
       onCancelled?.();
     } catch (err) {
+      // Makosa ya validation yanakuja kama { field: ["ujumbe"] }, si `detail`.
+      // Onyesha ujumbe halisi wa seva badala ya ujumbe wa jumla.
+      const d = err?.data;
+      let serverMsg = d?.detail || "";
+      if (!serverMsg && d && typeof d === "object") {
+        for (const v of Object.values(d)) {
+          const m = Array.isArray(v) ? v[0] : v;
+          if (typeof m === "string" && m) {
+            serverMsg = m;
+            break;
+          }
+        }
+      }
       setError(
-        err?.data?.detail ||
+        serverMsg ||
           err?.message ||
           t("Imeshindwa kufuta. Jaribu tena.", "Failed to cancel. Try again.")
       );

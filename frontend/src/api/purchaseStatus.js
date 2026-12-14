@@ -90,7 +90,9 @@ export async function cancelPendingPurchase(module, purchaseId) {
   const base = MODULE_URLS[module];
   if (!base) throw new Error(`Unknown purchase module: ${module}`);
   try {
-    return await api.post(`${base}/${purchaseId}/cancel/`, {});
+    // FIX: seva (BoostCancelSerializer) inataka `confirm: true`; mwili tupu
+    // `{}` ulirudisha 400 na cancel haikufanyika kamwe kutoka kwenye panel.
+    return await api.post(`${base}/${purchaseId}/cancel/`, { confirm: true });
   } finally {
     invalidatePurchaseStatus(module);
   }
