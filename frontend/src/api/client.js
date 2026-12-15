@@ -374,7 +374,7 @@ function shouldUseIdempotency(path, method) {
 
 async function request(path, {
   method = "GET", body, headers = {}, retry = true, isFormData = false, timeoutMs,
-  idempotencyKey = null, signal = null,
+  idempotencyKey = null, signal = null, anon = false,
 } = {}) {
   const isPublic = isPublicEndpoint(path, method);
   const accessToken = getAccessToken();
@@ -385,7 +385,7 @@ async function request(path, {
       ? { "Idempotency-Key": idempotencyKey || makeIdempotencyKey() }
       : {}),
     ...(body && !isFormData ? { "Content-Type": "application/json" } : {}),
-    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    ...(accessToken && !anon ? { Authorization: `Bearer ${accessToken}` } : {}),
     "X-Requested-With": "XMLHttpRequest",
     "Accept-Language": lang,
     ...headers,
@@ -425,8 +425,23 @@ async function request(path, {
       });
     } catch (err) {
       handleRefreshFailure(err);
+      // Token imekufa na haiwezi kufanywa upya: GET za umma (listings, stats)
+      // zisivunjike. Jaribu mara moja bila Authorization; za faragha zitarudi 401.
+      if (methodUpper === "GET" && !anon) {
+        try {
+          return await request(path, { method, headers, retry: false, timeoutMs, signal, anon: true });
+        } catch { /* rudisha kosa la awali */ }
+      }
       throw err;
     }
+  }
+
+  // Access token ni batili na hakuna refresh token: DRF hurudisha 401 hata kwa
+  // endpoint za umma. Jaribu tena bila token (GET tu).
+  if (res.status === 401 && !anon && accessToken && methodUpper === "GET" && !getRefreshToken()) {
+    try {
+      return await request(path, { method, headers, retry: false, timeoutMs, signal, anon: true });
+    } catch { /* endpoint ni ya faragha — endelea na 401 ya kawaida */ }
   }
 
   if (res.status === 429) {
