@@ -272,10 +272,25 @@ async function _fetchAllFinance() {
   return { ...first, results };
 }
 
+// Lifecycle (/transactions/mine/): ukurasa mmoja wa 200, kisha kurasa zinazofuata
+// kama zipo (jibu likiwa array tupu, hakuna `next`).
+async function _fetchAllMine() {
+  const first = await transactionsApi.mine({ page_size: 200 });
+  if (Array.isArray(first) || !first?.next) return first;
+
+  let results = [...(first.results || [])];
+  for (let page = 2; page <= 25; page += 1) {
+    const res = await transactionsApi.mine({ page_size: 200, page });
+    results = results.concat(res?.results || []);
+    if (!res?.next) break;
+  }
+  return { ...first, results };
+}
+
 async function _hydrateTxImpl() {
   const results = await Promise.allSettled([
     _fetchAllFinance(),
-    transactionsApi.mine(),
+    _fetchAllMine(),
   ]);
 
   const financeRes = results[0];
