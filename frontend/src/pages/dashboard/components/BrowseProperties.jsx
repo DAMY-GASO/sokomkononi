@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import SearchBar from "../../../components/ui/SearchBar.jsx";
 import {
   Search, Grid3x3, List, SlidersHorizontal, X, ChevronDown,
-  Home as HomeIcon, ChevronLeft, ChevronRight,
+  Home as HomeIcon, ChevronLeft, ChevronRight, Bell, Check, Loader2,
 } from "lucide-react";
 import { isBoostActive, isLeadingActive } from "./shared";
 import { usePublicListings } from "../../../config/listingsStore.js";
@@ -18,6 +18,9 @@ import {
   getCategoryLabel,
 } from "../../../config/categoriesStore.js";
 import { COLORS } from "./shared.js";
+import { useAuth } from "../../../config/authStore.js";
+import { useSearches, addSearchAsync } from "../../../config/searchesStore.js";
+import { useToast } from "../../../components/Toast.jsx";
 
 const REGIONS = [
   "Arusha", "Dar es Salaam", "Dodoma", "Geita", "Iringa", "Kagera", "Katavi",
@@ -232,6 +235,10 @@ export default function BrowseProperties({ lang = "sw", excludeSellerId = null }
   const PER_PAGE = 12;
   const savedIds = useSavedIds();
   const allCategories = useActiveCategories();
+  const { user } = useAuth();
+  const toast = useToast();
+  const savedSearches = useSearches();
+  const [savingSearch, setSavingSearch] = useState(false);
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
@@ -318,6 +325,77 @@ export default function BrowseProperties({ lang = "sw", excludeSellerId = null }
     filters.regions.length > 0 ||
     filters.verified ||
     filters.featured;
+
+  // ── Hifadhi utafutaji (alert) ───────────────────────────────
+  // Utafutaji uliohifadhiwa una kategoria 1 na mkoa 1 tu; "Featured tu" na
+  // upangaji (sort) havihifadhiwi.
+  const trimmedQuery = searchQuery.trim();
+  const hasSearchCriteria =
+    Boolean(trimmedQuery) ||
+    filters.categories.length > 0 ||
+    filters.priceRange !== null ||
+    filters.regions.length > 0 ||
+    filters.verified;
+  const tooManyChoices = filters.categories.length > 1 || filters.regions.length > 1;
+
+  const searchPayload = useMemo(() => {
+    const range = filters.priceRange !== null ? PRICE_RANGES[filters.priceRange] : null;
+    const catKey = filters.categories[0] || null;
+    const cat = catKey ? allCategories.find((c) => c.key === catKey) : null;
+    const region = filters.regions[0] || null;
+    const catLabel = cat ? (cat.label?.[lang] || cat.label?.sw || cat.key) : "";
+    const name =
+      [trimmedQuery, catLabel, region].filter(Boolean).join(" · ") ||
+      t("Utafutaji wangu", "My search");
+    return {
+      name: name.slice(0, 100),
+      query: trimmedQuery,
+      category: catKey,
+      region,
+      minPrice: range && range.min > 0 ? range.min : null,
+      maxPrice: range && Number.isFinite(range.max) ? range.max : null,
+      verifiedOnly: filters.verified,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trimmedQuery, filters, allCategories, lang]);
+
+  const alreadySaved = useMemo(
+    () =>
+      savedSearches.some(
+        (s) =>
+          String(s.query || "").trim().toLowerCase() === searchPayload.query.toLowerCase() &&
+          (s.category || null) === searchPayload.category &&
+          (s.region || null) === searchPayload.region &&
+          (s.minPrice ?? null) === searchPayload.minPrice &&
+          (s.maxPrice ?? null) === searchPayload.maxPrice &&
+          Boolean(s.verifiedOnly) === searchPayload.verifiedOnly
+      ),
+    [savedSearches, searchPayload]
+  );
+
+  const handleSaveSearch = async () => {
+    if (savingSearch || alreadySaved) return;
+    if (!user) {
+      navigate("/login", { state: { from: "/tafuta" } });
+      return;
+    }
+    setSavingSearch(true);
+    try {
+      const res = await addSearchAsync(searchPayload);
+      if (res?.ok) {
+        toast.success(
+          t("Utafutaji umehifadhiwa. Utapata taarifa mali mpya zikilingana.",
+            "Search saved. You'll be notified when new listings match.")
+        );
+      } else {
+        toast.error(
+          res?.error?.message || t("Imeshindwa kuhifadhi utafutaji.", "Failed to save search.")
+        );
+      }
+    } finally {
+      setSavingSearch(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-page">
@@ -412,6 +490,31 @@ export default function BrowseProperties({ lang = "sw", excludeSellerId = null }
                 </span>{" "}
                 {t("mali zimepatikana", "listings found")}
               </p>
+
+              {hasSearchCriteria && (
+                <button
+                  type="button"
+                  onClick={handleSaveSearch}
+                  disabled={savingSearch || alreadySaved || tooManyChoices}
+                  title={
+                    tooManyChoices
+                      ? t("Chagua kategoria 1 na mkoa 1 ili kuhifadhi.", "Pick 1 category and 1 region to save.")
+                      : undefined
+                  }
+                  className="flex items-center gap-1.5 rounded-lg border border-[color:rgb(var(--c-hairline))] px-3 py-2 text-sm font-medium text-primary hover:bg-[color:rgb(var(--c-page))] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {savingSearch ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : alreadySaved ? (
+                    <Check size={14} />
+                  ) : (
+                    <Bell size={14} />
+                  )}
+                  {alreadySaved
+                    ? t("Umehifadhi", "Saved")
+                    : t("Hifadhi utafutaji huu", "Save this search")}
+                </button>
+              )}
 
               <div className="flex items-center gap-2">
                 <button
