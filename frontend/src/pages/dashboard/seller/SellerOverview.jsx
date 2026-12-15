@@ -79,7 +79,7 @@ export default function SellerOverview({ onNavigate }) {
   const pollFetcher = useCallback(async ({ force = false } = {}) => {
     await Promise.allSettled([
       fetchMyListingsFromApi({ force }),
-      hydrateLeadsFromApi(),
+      hydrateLeadsFromApi({ force }),
       hydrateDealsFromApi(user?.id ?? null, "", { force }),
     ]);
   }, [user?.id]);

@@ -136,4 +136,19 @@ export function useLeadsForListing(listingId) {
   return listingId ? list.filter((l) => sid(l.listingId) === sid(listingId)) : [];
 }
 
-export const hydrateLeadsFromApi = guarded(_hydrateLeadsFromApi_impl, { key: "hydrateLeadsFromApi" });
+const _guardedHydrateLeads = guarded(_hydrateLeadsFromApi_impl, { key: "hydrateLeadsFromApi" });
+const LEADS_MIN_GAP_MS = 20 * 1000;
+let _leadsLastAt = 0;
+let _leadsInflight = null;
+
+// Components nyingi zinaita useLeads() — bila throttle kila mount ilipiga API.
+// `force: true` (mf. kitufe cha Sasisha) inapita throttle.
+export function hydrateLeadsFromApi({ force = false } = {}) {
+  if (_leadsInflight) return _leadsInflight;
+  if (!force && Date.now() - _leadsLastAt < LEADS_MIN_GAP_MS) {
+    return Promise.resolve({ ok: true, source: "throttled" });
+  }
+  _leadsLastAt = Date.now();
+  _leadsInflight = Promise.resolve(_guardedHydrateLeads()).finally(() => { _leadsInflight = null; });
+  return _leadsInflight;
+}

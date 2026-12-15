@@ -751,7 +751,7 @@ export function hydrateDealsFromApi(currentUserId, role = "", { force = false } 
   if (!force && currentUserId != null) {
     const lastAt = readTimestamp(DEALS_HYDRATED_AT_KEY);
     const existing = getDeals();
-    if (existing.length > 0 && Date.now() - lastAt < DEALS_TTL_MS) {
+    if (lastAt > 0 && Date.now() - lastAt < DEALS_TTL_MS) {
       return Promise.resolve({
         source: "cache",
         count: existing.length,

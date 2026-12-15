@@ -689,7 +689,7 @@ export async function hydrateListingsFromApi({ force = false } = {}) {
   if (!force) {
     const lastAt = readTimestamp(PUBLIC_HYDRATED_AT_KEY);
     const existing = getPublicListings();
-    if (existing.length > 0 && Date.now() - lastAt < PUBLIC_HYDRATE_TTL_MS) {
+    if (lastAt > 0 && Date.now() - lastAt < PUBLIC_HYDRATE_TTL_MS) {
       return { source: "cache", count: existing.length, age: Date.now() - lastAt };
     }
   }
@@ -841,7 +841,7 @@ export function fetchMyListingsFromApi(opts = {}) {
   if (!force) {
     const lastAt = readTimestamp(MINE_FETCHED_AT_KEY);
     const existing = getMyListings();
-    if (existing.length > 0 && Date.now() - lastAt < MINE_FETCH_TTL_MS) {
+    if (lastAt > 0 && Date.now() - lastAt < MINE_FETCH_TTL_MS) {
       return Promise.resolve({
         source: "cache",
         count: existing.length,
@@ -1142,6 +1142,7 @@ export async function markSoldAsync(id) {
 export function resetMyListingsUserCache() {
   _myListingsUserId = null;
   _myListingsInFlight = null;
+  try { window.localStorage.removeItem(MINE_FETCHED_AT_KEY); } catch { /* noop */ }
 }
 
 export async function payListingFeeAsync(id, payload) {

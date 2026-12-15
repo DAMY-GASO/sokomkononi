@@ -292,7 +292,7 @@ async function withRetry(fn, method) {
       lastErr = err;
       const s = err?.status;
       const retryable =
-        s === 0 || s === 408 || s === 429 || (s >= 500 && s < 600);
+        s === 0 || s === 408 || (s >= 500 && s < 600);
       if (!retryable || attempt === RETRY_MAX - 1) throw err;
 
       const headerWait = err?.retryAfter ? Number(err.retryAfter) * 1000 : 0;
@@ -407,7 +407,7 @@ async function request(path, {
         body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
         signal: signal || undefined,
       }, timeoutMs);
-      if (RETRYABLE_METHODS.has(method.toUpperCase()) && (r.status === 408 || r.status === 429 || (r.status >= 500 && r.status < 600))) {
+      if (RETRYABLE_METHODS.has(method.toUpperCase()) && (r.status === 408 || (r.status >= 500 && r.status < 600))) {
         const data = await parseResponse(r);
         throw new ApiError(r.status, data);
       }
