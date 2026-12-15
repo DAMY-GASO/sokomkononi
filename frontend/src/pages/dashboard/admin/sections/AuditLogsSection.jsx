@@ -39,6 +39,7 @@ import {
   removeAuditLogAsync,
   clearAuditLogsAsync,
   AUDIT_ACTIONS,
+  prettyActionKey,
 } from "../../../../config/auditLogsStore.js";
 
 // ============================================================
@@ -162,6 +163,16 @@ const ACTION_ICONS = {
   "webhook.deleted": Trash2,
   "system.policy.updated": ShieldCheck,
 
+  "verification.created": ShieldCheck,
+  "verification.documents_requested": FileText,
+  "verification.document_uploaded": FileText,
+  "verification.document_streamed": Eye,
+  "verification.deleted": Trash2,
+
+  "content.banner.created": Megaphone,
+  "content.banner.updated": Megaphone,
+  "content.banner.deleted": Trash2,
+
   "audit.deleted": Trash2,
   "audit.cleared": Trash2,
 };
@@ -215,7 +226,7 @@ function ConfirmModal({ open, title, description, confirmLabel, danger, busy, on
             {busy ? (
               <>
                 <Loader2 size={14} className="animate-spin" />
-                {t("Inafanya...", "Working...")}
+                {t("Inafuta...", "Working...")}
               </>
             ) : (
               confirmLabel
@@ -266,7 +277,7 @@ function LogDetailModal({ log, lang, onClose }) {
             </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-primary truncate">
-                {action?.label?.[lang] || action?.label?.sw || log.action}
+                {action?.label?.[lang] || action?.label?.sw || prettyActionKey(log.action)}
               </p>
               <p className="text-xs text-muted font-mono truncate">
                 {log.action}
@@ -298,7 +309,7 @@ function LogDetailModal({ log, lang, onClose }) {
           {pickText(log, "target", lang) && (
             <Field
               icon={Tag}
-              label={t("Kitu", "Target")}
+              label={t("Kilichoathirika", "Target")}
               value={`${pickText(log, "target", lang)}${log.targetId ? ` #${log.targetId}` : ""}`}
             />
           )}
@@ -321,7 +332,7 @@ function LogDetailModal({ log, lang, onClose }) {
           {log.ipAddress && (
             <Field
               icon={Globe}
-              label={t("IP Address", "IP Address")}
+              label={t("Anwani ya IP", "IP Address")}
               value={log.ipAddress}
               mono
             />
@@ -330,7 +341,7 @@ function LogDetailModal({ log, lang, onClose }) {
           {log.requestPath && (
             <Field
               icon={Route}
-              label={t("Njia", "Request Path")}
+              label={t("Njia ya Ombi", "Request Path")}
               value={`${log.requestMethod || ""} ${log.requestPath}`}
               mono
             />
@@ -339,14 +350,14 @@ function LogDetailModal({ log, lang, onClose }) {
           {log.userAgent && (
             <Field
               icon={Monitor}
-              label={t("User Agent", "User Agent")}
+              label={t("Kivinjari / Kifaa", "Browser / Device")}
               value={log.userAgent}
             />
           )}
 
           <Field
             icon={Hash}
-            label={t("Log ID", "Log ID")}
+            label={t("ID ya Kumbukumbu", "Log ID")}
             value={`#${log.id}`}
             mono
           />
@@ -432,7 +443,7 @@ export default function AuditLogsSection() {
     if (!res.ok) {
       setError(
         res.error?.message ||
-          t("Imeshindwa kuondoa log.", "Failed to remove log.")
+          t("Imeshindwa kufuta kumbukumbu.", "Failed to delete the log.")
       );
     }
   };
@@ -450,7 +461,7 @@ export default function AuditLogsSection() {
     if (!res.ok) {
       setError(
         res.error?.message ||
-          t("Imeshindwa kufuta logs zote.", "Failed to clear all logs.")
+          t("Imeshindwa kufuta kumbukumbu zote.", "Failed to clear all logs.")
       );
     } else {
       setError("");
@@ -458,8 +469,8 @@ export default function AuditLogsSection() {
         detail: {
           type: "success",
           message: t(
-            `Imetolewa ${res.deleted || 0} logs`,
-            `Cleared ${res.deleted || 0} logs`
+            `Kumbukumbu ${res.deleted || 0} zimefutwa`,
+            `${res.deleted || 0} logs cleared`
           ),
         },
       }));
@@ -477,8 +488,8 @@ export default function AuditLogsSection() {
     };
     const header = [
       "ID", t("Muda", "Time"), t("Msimamizi", "Admin"), t("Kitendo", "Action"),
-      "Action Key", t("Kitu", "Target"), "Target ID", t("Maelezo", "Details"),
-      "IP", "Method", "Path",
+      t("Msimbo wa Kitendo", "Action Key"), t("Kilichoathirika", "Target"), t("ID ya Kitu", "Target ID"), t("Maelezo", "Details"),
+      "IP", t("Method", "Method"), t("Njia", "Path"),
     ];
     const rows = filtered.map((l) => [
       l.id,
@@ -508,7 +519,7 @@ export default function AuditLogsSection() {
 
   const getActionLabel = (key) => {
     const action = AUDIT_ACTIONS.find((a) => a.key === key);
-    return action?.label?.[lang] || action?.label?.sw || key;
+    return action?.label?.[lang] || action?.label?.sw || prettyActionKey(key);
   };
 
   const getActionColor = (key) => {
@@ -538,62 +549,67 @@ export default function AuditLogsSection() {
         </div>
       )}
 
+      {/* Summary + actions */}
       <div
         style={{ borderColor: "rgb(var(--c-hairline))", background: "rgb(var(--c-card))" }}
-        className="rounded-xl border p-3 sm:p-4 mb-5 flex items-start gap-3 flex-wrap w-full min-w-0"
+        className="rounded-xl border p-3 sm:p-4 mb-4 flex flex-col sm:flex-row sm:items-center gap-3 w-full min-w-0"
       >
-        <div
-          style={{ background: "rgb(var(--c-ink) / 0.08)" }}
-          className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center shrink-0"
-        >
-          <History size={16} style={{ color: COLORS.ink }} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-primary break-words">
-            {logs.length} {t("matendo yaliyofanyika", "actions logged")}
-          </p>
-          <p className="text-xs text-secondary mt-0.5 break-words">
-            {t(
-              "Kumbukumbu za matendo zinaonyesha kila hatua ya msimamizi. Unaweza kufuta moja moja au zote.",
-              "Audit logs show every Admin action. You can delete one by one or all."
-            )}
-          </p>
-        </div>
-        {logs.length > 0 && (
-          <button
-            onClick={handleExportCsv}
-            disabled={filtered.length === 0}
-            style={{ color: COLORS.ink }}
-            className="flex items-center gap-1 text-xs font-semibold shrink-0 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
-            title={t(
-              "Pakua logs zinazoonyeshwa (kwa vichujio vya sasa) kama CSV",
-              "Download the currently shown logs (current filters) as CSV"
-            )}
+        <div className="flex items-start gap-3 flex-1 min-w-0">
+          <div
+            style={{ background: "rgb(var(--c-ink) / 0.08)" }}
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center shrink-0"
           >
-            <Download size={12} />
-            {t("Pakua CSV", "Export CSV")} ({filtered.length})
-          </button>
-        )}
+            <History size={16} style={{ color: COLORS.ink }} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-primary break-words">
+              {t(`Matendo ${logs.length} yamerekodiwa`, `${logs.length} actions logged`)}
+            </p>
+            <p className="text-xs text-secondary mt-0.5 leading-relaxed break-words">
+              {t(
+                "Kumbukumbu hizi zinaonyesha kila hatua ya msimamizi. Unaweza kufuta moja moja au zote.",
+                "Audit logs show every admin action. You can delete them one by one or all at once."
+              )}
+            </p>
+          </div>
+        </div>
+
         {logs.length > 0 && (
-          <button
-            onClick={() => setConfirmClear(true)}
-            disabled={busy.clearAll}
-            style={{ color: COLORS.dangerText }}
-            className="flex items-center gap-1 text-xs font-semibold shrink-0 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {busy.clearAll ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Trash2 size={12} />
-            )}
-            {t("Futa Zote", "Clear All")}
-          </button>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              onClick={handleExportCsv}
+              disabled={filtered.length === 0}
+              style={{ color: COLORS.ink }}
+              className="flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-hairline whitespace-nowrap flex-1 sm:flex-none disabled:opacity-50 disabled:cursor-not-allowed"
+              title={t(
+                "Pakua kumbukumbu zinazoonyeshwa (kulingana na vichujio vya sasa) kama CSV",
+                "Download the currently shown logs (current filters) as CSV"
+              )}
+            >
+              <Download size={13} />
+              {t("Pakua CSV", "Export CSV")} ({filtered.length})
+            </button>
+            <button
+              onClick={() => setConfirmClear(true)}
+              disabled={busy.clearAll}
+              style={{ color: COLORS.dangerText }}
+              className="flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-hairline whitespace-nowrap flex-1 sm:flex-none disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {busy.clearAll ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Trash2 size={13} />
+              )}
+              {t("Futa Zote", "Clear All")}
+            </button>
+          </div>
         )}
       </div>
 
+      {/* Filter chips */}
       {logs.length > 0 && (
-        <div className="flex justify-center gap-2 mb-4 overflow-x-auto pb-2 w-full min-w-0">
-                    <button
+        <div className="flex justify-start gap-2 mb-4 overflow-x-auto pb-2 w-full min-w-0">
+          <button
             onClick={() => setActionFilter("all")}
             className={`text-xs font-semibold px-3 py-1.5 rounded-full border border-hairline whitespace-nowrap shrink-0 ${
               actionFilter === "all" ? "chip-active" : "bg-card text-primary"
@@ -609,8 +625,7 @@ export default function AuditLogsSection() {
                 actionFilter === action.key ? "chip-active" : "bg-card text-primary"
               }`}
             >
-              {action.label?.[lang] || action.label?.sw} (
-              {actionCounts[action.key]})
+              {action.label?.[lang] || action.label?.sw} ({actionCounts[action.key]})
             </button>
           ))}
         </div>
@@ -623,7 +638,7 @@ export default function AuditLogsSection() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t(
-              "Tafuta kwa admin, target, au maelezo...",
+              "Tafuta kwa msimamizi, kilichoathirika, au maelezo...",
               "Search by admin, target, or details..."
             )}
             className="smk-inline-search w-full rounded-lg border border-hairline bg-card pl-3 pr-10 py-2 text-xs outline-none focus:outline-none focus-visible:outline-none"
@@ -646,7 +661,7 @@ export default function AuditLogsSection() {
           >
             {query || actionFilter !== "all"
               ? t("Hakuna matokeo", "No results")
-              : t("Hakuna kumbukumbu", "No audit logs")}
+              : t("Hakuna kumbukumbu bado", "No audit logs yet")}
           </h3>
           <p className="text-sm text-secondary">
             {query || actionFilter !== "all"
@@ -655,7 +670,7 @@ export default function AuditLogsSection() {
                   "Try changing your filters or search."
                 )
               : t(
-                  "Matendo ya Admin yataonekana hapa.",
+                  "Matendo ya msimamizi yataonekana hapa.",
                   "Admin actions will appear here."
                 )}
           </p>
@@ -755,9 +770,9 @@ export default function AuditLogsSection() {
         open={!!confirmDelete}
         busy={!!busy[confirmDelete?.id]}
         danger
-        title={t("Futa Log Hii?", "Delete This Log?")}
+        title={t("Futa Kumbukumbu Hii?", "Delete This Log?")}
         description={t(
-          "Log hii itafutwa kabisa. Hatua hii haiwezi kurudishwa.",
+          "Kumbukumbu hii itafutwa kabisa. Hatua hii haiwezi kurudishwa.",
           "This log will be permanently deleted. This action cannot be undone."
         )}
         confirmLabel={
@@ -776,9 +791,9 @@ export default function AuditLogsSection() {
         open={confirmClear}
         busy={!!busy.clearAll}
         danger
-        title={t("Futa Matendo Yote?", "Clear All Logs?")}
+        title={t("Futa Kumbukumbu Zote?", "Clear All Logs?")}
         description={t(
-          `Logs zote ${logs.length} zitafutwa kabisa. Hatua hii haiwezi kurudishwa.`,
+          `Kumbukumbu zote ${logs.length} zitafutwa kabisa. Hatua hii haiwezi kurudishwa.`,
           `All ${logs.length} logs will be permanently deleted. This action cannot be undone.`
         )}
         confirmLabel={

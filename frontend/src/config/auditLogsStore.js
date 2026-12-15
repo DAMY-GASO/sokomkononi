@@ -93,10 +93,32 @@ export const AUDIT_ACTIONS = [
   { key: "webhook.deleted", label: { sw: "Futa Webhook", en: "Delete Webhook" }, color: "rust" },
   { key: "system.policy.updated", label: { sw: "Badilisha Sera", en: "Update Policy" }, color: "gold" },
 
+  // Verifications (mpya)
+  { key: "verification.created", label: { sw: "Unda Ombi la Uthibitisho", en: "Create Verification" }, color: "green" },
+  { key: "verification.documents_requested", label: { sw: "Omba Nyaraka Zaidi", en: "Request Documents" }, color: "gold" },
+  { key: "verification.document_uploaded", label: { sw: "Pakia Nyaraka", en: "Upload Document" }, color: "gold" },
+  { key: "verification.document_streamed", label: { sw: "Fungua Nyaraka", en: "Access Document" }, color: "gold" },
+  { key: "verification.deleted", label: { sw: "Futa Ombi la Uthibitisho", en: "Delete Verification" }, color: "rust" },
+
+  // Content banners
+  { key: "content.banner.created", label: { sw: "Ongeza Banner", en: "Create Banner" }, color: "green" },
+  { key: "content.banner.updated", label: { sw: "Badilisha Banner", en: "Update Banner" }, color: "gold" },
+  { key: "content.banner.deleted", label: { sw: "Futa Banner", en: "Delete Banner" }, color: "rust" },
+
   // Audit (meta)
-  { key: "audit.deleted", label: { sw: "Futa Log", en: "Delete Log" }, color: "rust" },
-  { key: "audit.cleared", label: { sw: "Futa Logs Zote", en: "Clear All Logs" }, color: "rust" },
+  { key: "audit.deleted", label: { sw: "Futa Kumbukumbu", en: "Delete Log" }, color: "rust" },
+  { key: "audit.cleared", label: { sw: "Futa Kumbukumbu Zote", en: "Clear All Logs" }, color: "rust" },
 ];
+
+// Jina linalosomeka kwa action isiyo kwenye orodha (badala ya "foo.bar_baz")
+export function prettyActionKey(key) {
+  if (!key) return "";
+  return String(key)
+    .split(".")
+    .slice(-1)[0]
+    .replace(/_/g, " ")
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
 
 function read() {
   if (typeof window === "undefined") return [];
