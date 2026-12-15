@@ -659,7 +659,7 @@ function normalizeDealFromApi(raw, currentUserId) {
 // ============================================================
 let _inflight_hydrateDealsFromApi = null;
 
-async function _hydrateDealsImpl(currentUserId, role = "") {
+async function _hydrateDealsImpl(currentUserId) {
   if (currentUserId != null) _dealsUserId = currentUserId;
   if (_dealsUserId == null) {
     return { source: "skipped", count: getDeals().length };
@@ -672,10 +672,10 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
   }
 
   try {
-    const params = { page_size: 200 };
-    if (role) params.role = role;
-
-    const data = await dealsApi.list(params);
+    // Store ni moja kwa buyer na seller: HATUTUMI `role` kwa API. Backend
+    // inarudisha deals za pande zote mbili; useDeals ndiyo inachuja kwa role.
+    // (Kutuma role kulifuta deals za upande mwingine kwenye hydrate.)
+    const data = await dealsApi.list({ page_size: 200 });
     const rawList = Array.isArray(data) ? data : data?.results || [];
     const normalized = rawList
       .map((raw) => normalizeDealFromApi(raw, _dealsUserId))
@@ -685,6 +685,14 @@ async function _hydrateDealsImpl(currentUserId, role = "") {
     const merged = normalized.map((d) => {
       const old = existingById.get(String(d.id));
       if (!old) return d;
+      // Orodha haina sehemu za detail; zisifutwe na list hydrate.
+      const keepDetail = (n) => ({
+        ...n,
+        paymentState: n.paymentState ?? old.paymentState ?? null,
+        paymentProof: n.paymentProof ?? old.paymentProof ?? null,
+        transactionId: n.transactionId ?? old.transactionId ?? null,
+      });
+      d = keepDetail(d);
       const oldMsgs = Array.isArray(old.messages) ? old.messages : [];
       const newMsgs = Array.isArray(d.messages) ? d.messages : [];
       if (newMsgs.length >= oldMsgs.length) return d;
@@ -754,7 +762,7 @@ export function hydrateDealsFromApi(currentUserId, role = "", { force = false } 
 
   if (_inflight_hydrateDealsFromApi) return _inflight_hydrateDealsFromApi;
 
-  _inflight_hydrateDealsFromApi = _hydrateDealsImpl(currentUserId, role)
+  _inflight_hydrateDealsFromApi = _hydrateDealsImpl(currentUserId)
     .then((r) => {
       if (r.source === "api") writeTimestamp(DEALS_HYDRATED_AT_KEY);
       return r;

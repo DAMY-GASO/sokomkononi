@@ -33,9 +33,9 @@ import {
 import { COLORS, formatTZS } from "../components/shared";
 import { useLanguage } from "../../../context/LanguageContext.jsx";
 import { useAuth } from "../../../config/authStore.js";
-import { usePublicListings } from "../../../config/listingsStore.js";
+import { useListingsByIds, usePublicListings } from "../../../config/listingsStore.js";
 import { useSavedIds } from "../../../config/savedStore.js";
-import { useRecentlyViewedIds } from "../../../config/recentlyViewedStore.js";
+import { removeViewedMany, useRecentlyViewedIds } from "../../../config/recentlyViewedStore.js";
 import { useSearches } from "../../../config/searchesStore.js";
 import {
   useActiveCategories,
@@ -61,6 +61,11 @@ export default function BuyerOverview({ onNavigate }) {
   const publicListings = usePublicListings();
   const savedIds = useSavedIds();
   const recentlyViewedIds = useRecentlyViewedIds();
+  // Pakia listings zilizotazamwa hata kama hazimo kwenye hydrate ya 200;
+  // ids zisizopatikana tena (si za umma / zimefutwa) zinaondolewa.
+  const viewedFetched = useListingsByIds(recentlyViewedIds, {
+    onMissing: removeViewedMany,
+  });
   const searches = useSearches();
   const categories = useActiveCategories();
 
@@ -79,13 +84,28 @@ export default function BuyerOverview({ onNavigate }) {
     });
   }, [publicListings, user?.id]);
 
+  // Zilizotazamwa zinazoweza kuonyeshwa: live/reserved, si za mmiliki,
+  // kwa mpangilio wa kutazamwa (mpya kwanza). Ulinganisho wa id ni string.
+  const visibleViewed = useMemo(() => {
+    const byId = new Map(viewedFetched.map((l) => [String(l.id), l]));
+    return recentlyViewedIds
+      .map((id) => byId.get(String(id)))
+      .filter((l) => {
+        if (!l) return false;
+        if (l.status !== "live" && l.status !== "reserved") return false;
+        const sid = l.sellerId ?? l.seller_id ?? l.seller?.id ?? null;
+        return !(user?.id && sid != null && String(sid) === String(user.id));
+      });
+  }, [viewedFetched, recentlyViewedIds, user?.id]);
+
   // ============================================================
   // STATS
   // ============================================================
   const stats = useMemo(() => {
     const totalAvailable = listings.filter((l) => l.status === "live").length;
     const savedCount = savedIds.length;
-    const recentlyViewedCount = recentlyViewedIds.length;
+    // Idadi ya kweli inayoonekana (si ids tupu) — inalingana na orodha.
+    const recentlyViewedCount = visibleViewed.length;
     const activeSearches = searches.length;
 
     return {
@@ -94,7 +114,7 @@ export default function BuyerOverview({ onNavigate }) {
       recentlyViewedCount,
       activeSearches,
     };
-  }, [listings, savedIds, recentlyViewedIds, searches]);
+  }, [listings, savedIds, visibleViewed, searches]);
 
   // ============================================================
   // RECOMMENDED
@@ -128,20 +148,28 @@ export default function BuyerOverview({ onNavigate }) {
   // ============================================================
   // RECENTLY VIEWED
   // ============================================================
-  const recentlyViewedListings = useMemo(() => {
-    return recentlyViewedIds
-      .map((id) => listings.find((l) => l.id === id))
-      .filter(Boolean)
-      .slice(0, 4);
-  }, [recentlyViewedIds, listings]);
+  const recentlyViewedListings = useMemo(
+    () => visibleViewed.slice(0, 4),
+    [visibleViewed]
+  );
 
   // ============================================================
   // NEARBY
   // ============================================================
   const nearby = useMemo(() => {
-    const userRegion = user?.region || user?.location || "";
+    const userRegion = String(user?.region || user?.location || "")
+      .trim()
+      .toLowerCase();
+    // Bila mkoa wa mtumiaji hakuna "karibu nawe" (awali "" === "" ililinganisha
+    // kila tangazo lisilo na region). `region` ya listing ni maandishi huru
+    // (location), kwa hiyo linganisha kwa "inayo" si usawa kamili.
+    if (!userRegion) return [];
     return listings
-      .filter((l) => l.status === "live" && l.region === userRegion)
+      .filter(
+        (l) =>
+          l.status === "live" &&
+          String(l.region || l.location || "").toLowerCase().includes(userRegion)
+      )
       .slice(0, 4);
   }, [listings, user?.region, user?.location]);
 

@@ -27,7 +27,7 @@ import {
   useUnpaidListings,
   fetchMyListingsFromApi,
 } from "../../../config/listingsStore.js";
-import { useDeals } from "../../../config/dealsStore.js";
+import { useDeals, hydrateDealsFromApi } from "../../../config/dealsStore.js";
 import {
   useNewLeadsCount,
   hydrateLeadsFromApi,
@@ -75,12 +75,14 @@ export default function SellerOverview({ onNavigate }) {
   const t = (sw, en) => (lang === "sw" ? sw : en);
 
   //  Polling moja: listings + leads
-  const pollFetcher = useCallback(async () => {
+  // force=true (kitufe cha Sasisha) = usiheshimu cache ya listings na deals.
+  const pollFetcher = useCallback(async ({ force = false } = {}) => {
     await Promise.allSettled([
-      fetchMyListingsFromApi(),
+      fetchMyListingsFromApi({ force }),
       hydrateLeadsFromApi(),
+      hydrateDealsFromApi(user?.id ?? null, "", { force }),
     ]);
-  }, []);
+  }, [user?.id]);
 
   const { refresh, isRefreshing, lastRefreshedAt } = usePollingRefresh(
     pollFetcher,
@@ -154,7 +156,9 @@ export default function SellerOverview({ onNavigate }) {
         </p>
         <div className="mt-3 flex items-center justify-center gap-2">
           <span className="text-xs text-muted">
-            {t("Imesasishwa", "Updated")} {timeAgoShort(lastRefreshedAt, lang)}
+            {lastRefreshedAt
+              ? `${t("Imesasishwa", "Updated")} ${timeAgoShort(lastRefreshedAt, lang)}`
+              : ""}
           </span>
           <button
             onClick={refresh}

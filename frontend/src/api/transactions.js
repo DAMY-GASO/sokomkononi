@@ -9,7 +9,7 @@ function toQuery(params = {}) {
 export const transactionsApi = {
   list: (params = {}) => api.get(`/transactions/${toQuery(params)}`),
   detail: (id) => api.get(`/transactions/${id}/`),
-  mine: () => api.get("/transactions/mine/"),
+  mine: (params = {}) => api.get(`/transactions/mine/${toQuery(params)}`),
   create: (dealRoomId) => api.post("/transactions/", { deal_room: dealRoomId }),
 
   createReservation: (id, duration_hours = 48) =>

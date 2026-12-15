@@ -25,8 +25,8 @@ function write(list) {
 function norm(raw) {
   if (!raw) return null;
   return {
-    id: raw.id,
-    listingId: raw.listing?.id ?? null,
+    id: String(raw.id),
+    listingId: raw.listing?.id != null ? String(raw.listing.id) : null,
     listingTitle: raw.listing?.title || "",
     buyerName: raw.buyer_name || "",
     message: raw.message || "",
@@ -42,8 +42,9 @@ function norm(raw) {
 }
 
 export function getLeads() { return read(); }
-export function getLead(id) { return read().find((l) => l.id === id) || null; }
-export function getLeadsForListing(listingId) { return read().filter((l) => l.listingId === listingId); }
+const sid = (v) => (v == null ? null : String(v));
+export function getLead(id) { return read().find((l) => sid(l.id) === sid(id)) || null; }
+export function getLeadsForListing(listingId) { return read().filter((l) => sid(l.listingId) === sid(listingId)); }
 
 async function _hydrateLeadsFromApi_impl() {
   try {
@@ -55,7 +56,15 @@ async function _hydrateLeadsFromApi_impl() {
     // server hasn't caught up with yet — otherwise a hydrate that fires
     // 500ms after a click reverts the UI.
     const current = read();
-    const byId = new Map(current.map((l) => [l.id, l]));
+    // Hifadhi ids za zamani (number) kama string ili zisirudiwe mara mbili.
+    const byId = new Map(current.map((l) => [sid(l.id), { ...l, id: sid(l.id) }]));
+    // Jibu likiwa kamili (hakuna ukurasa unaofuata), lead isiyo kwenye seva
+    // imefutwa huko — iondolewe. Jibu la kurasa nyingi: usiondoe chochote.
+    const complete = Array.isArray(d) || !d?.next;
+    if (complete) {
+      const serverIds = new Set(normalized.map((l) => l.id));
+      for (const k of Array.from(byId.keys())) if (!serverIds.has(k)) byId.delete(k);
+    }
     for (const incoming of normalized) {
       const existing = byId.get(incoming.id);
       if (!existing) { byId.set(incoming.id, incoming); continue; }
@@ -82,7 +91,7 @@ export async function markLeadRespondedAsync(id) {
   try {
     const raw = await api.post(`/leads/${id}/respond/`, {});
     const updated = norm(raw) || { ...getLead(id), status: "responded", respondedAt: new Date().toISOString() };
-    write(read().map((l) => (l.id === id ? updated : l)));
+    write(read().map((l) => (sid(l.id) === sid(id) ? updated : l)));
     return { ok: true };
   } catch (err) { return { ok: false, error: err }; }
 }
@@ -91,7 +100,7 @@ export async function markLeadConvertedAsync(id) {
   try {
     const raw = await api.post(`/leads/${id}/convert/`, {});
     const updated = norm(raw) || { ...getLead(id), status: "converted", convertedAt: new Date().toISOString() };
-    write(read().map((l) => (l.id === id ? updated : l)));
+    write(read().map((l) => (sid(l.id) === sid(id) ? updated : l)));
     return { ok: true };
   } catch (err) { return { ok: false, error: err }; }
 }
@@ -99,7 +108,7 @@ export async function markLeadConvertedAsync(id) {
 export async function removeLeadAsync(id) {
   try {
     await api.delete(`/leads/${id}/`);
-    write(read().filter((l) => l.id !== id));
+    write(read().filter((l) => sid(l.id) !== sid(id)));
     return { ok: true };
   } catch (err) { return { ok: false, error: err }; }
 }
@@ -124,7 +133,7 @@ export function useNewLeads() { return useLeads().filter((l) => l.status === "ne
 export function useNewLeadsCount() { return useLeads().filter((l) => l.status === "new").length; }
 export function useLeadsForListing(listingId) {
   const list = useLeads();
-  return listingId ? list.filter((l) => l.listingId === listingId) : [];
+  return listingId ? list.filter((l) => sid(l.listingId) === sid(listingId)) : [];
 }
 
 export const hydrateLeadsFromApi = guarded(_hydrateLeadsFromApi_impl, { key: "hydrateLeadsFromApi" });

@@ -890,8 +890,10 @@ export async function hydrateCategoriesFromApi({ force = false } = {}) {
       if (err?.status === 429 && cached.length > 0) {
         return { source: "cache-429", count: cached.length, age: Date.now() - readTimestamp(HYDRATED_AT_KEY) };
       }
-      saveAll([]);
-      return { source: "error", count: 0, error: err };
+      // Hitilafu ya muda (mtandao, 5xx): HAIFUTI orodha. Cache inabaki;
+      // kama haipo kabisa, tumia seed ili UI isibaki tupu.
+      const kept = cached.length > 0 ? cached : initializeCategories();
+      return { source: "error", count: kept.length, error: err };
     } finally {
       _categoriesInFlight = null;
     }

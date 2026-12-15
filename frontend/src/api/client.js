@@ -306,26 +306,44 @@ async function withRetry(fn, method) {
 
 let refreshPromise = null;
 async function refreshAccessToken() {
-  if (!getRefreshToken()) throw new ApiError(401, { detail: "No refresh token" });
+  const usedRefresh = getRefreshToken();
+  if (!usedRefresh) throw new ApiError(401, { detail: "No refresh token" });
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
+    // Network error / timeout hapa hutupa ApiError(status 0) bila kufuta tokens.
     const res = await fetchWithTimeout(`${getBaseUrl()}/auth/token/refresh/`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept-Language": getLang(),
       },
-      body: JSON.stringify({ refresh: getRefreshToken() }),
+      body: JSON.stringify({ refresh: usedRefresh }),
     });
     if (!res.ok) {
-      clearTokens();
-      throw new ApiError(401, { detail: "Session expired" });
+      // Futa tokens TU pale server inakataa refresh token yenyewe.
+      // 5xx / 429 / 408 ni matatizo ya muda — mtumiaji abaki ameingia.
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        // Tab nyingine huenda tayari imefanikiwa ku-refresh (token inazunguka).
+        const current = getRefreshToken();
+        if (current && current !== usedRefresh && getAccessToken()) {
+          return getAccessToken();
+        }
+        clearTokens();
+        throw new ApiError(401, { detail: "Session expired" });
+      }
+      const data = await parseResponse(res).catch(() => ({}));
+      throw new ApiError(res.status, data);
     }
     const data = await res.json();
     setTokens({ access: data.access, ...(data.refresh ? { refresh: data.refresh } : {}) });
     return data.access;
   })().finally(() => { refreshPromise = null; });
   return refreshPromise;
+}
+
+// Mtumiaji atolewe TU kama kikao kimekwisha kweli (401), si kwa hitilafu ya mtandao/server.
+function handleRefreshFailure(err) {
+  if (err && err.status === 401) onUnauthorized?.();
 }
 
 function makeIdempotencyKey() {
@@ -406,7 +424,7 @@ async function request(path, {
         idempotencyKey: finalHeaders["Idempotency-Key"] || idempotencyKey,
       });
     } catch (err) {
-      onUnauthorized?.();
+      handleRefreshFailure(err);
       throw err;
     }
   }
@@ -546,7 +564,7 @@ async function uploadWithProgress(path, formData, {
     try {
       await refreshAccessToken();
     } catch (err) {
-      onUnauthorized?.();
+      handleRefreshFailure(err);
       throw err;
     }
     return uploadWithProgress(path, formData, { onProgress, signal, timeoutMs, headers, retry: false });
@@ -600,7 +618,7 @@ export async function downloadFile(path, { signal } = {}) {
         { method: "GET", headers, signal }
       );
     } catch (err) {
-      onUnauthorized?.();
+      handleRefreshFailure(err);
       throw err;
     }
   }

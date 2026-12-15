@@ -651,8 +651,9 @@ export default function PropertyDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (property?.id) trackViewed(property.id);
-  }, [property?.id]);
+    // Pitisha object: store inakataa mmiliki + status zisizo za umma.
+    if (property?.id) trackViewed(property);
+  }, [property?.id, property?.status, property?.sellerId]);
 
   const waitingListEntries = useWaitingList();
   const alreadyOnWaitlist = useMemo(

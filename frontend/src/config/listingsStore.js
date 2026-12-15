@@ -12,7 +12,7 @@
 //    boost_paused_by_admin, leading_paused_by_admin, banner_paused_by_admin.
 //    Hizi zinatumika kwenye homepage kuondoa/ kurudisha promotion papo hapo.
 // ============================================================
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getPlatformPolicy } from "./systemSettingsStore.js";
 import { listingsApi } from "../api/listings.js";
 import { authApi } from "../api/auth.js";
@@ -356,6 +356,65 @@ export function usePublicListings() {
       ),
     [listings]
   );
+}
+
+// ============================================================
+// useListingsByIds(ids, { onMissing })
+// Inarudisha listings (hali yoyote ya umma, pamoja na sold) kwa ids
+// zilizopewa. Zisizopo kwenye store zinaombwa kwa request MOJA
+// (`?ids=`), bila kuongeza `views_count` (haipitii detail endpoint).
+// `onMissing(ids)` inaitwa TU kwa ids ambazo seva ilijibu vizuri lakini
+// hazikurudishwa (si za umma / zimefutwa).
+// Inahitaji backend `ids` filter; kama seva inapuuza `ids` (inarudisha
+// zaidi ya tulizoomba) hatuhukumu chochote kuwa "missing".
+// ============================================================
+export function useListingsByIds(ids, { onMissing } = {}) {
+  const all = useStoreValue(getPublicListings);
+  const idList = useMemo(
+    () => Array.from(new Set((ids || []).map((x) => String(x)).filter(Boolean))),
+    [ids]
+  );
+  const idKey = idList.join(",");
+
+  const found = useMemo(() => {
+    const byId = new Map(all.map((l) => [String(l.id), l]));
+    return idList.map((id) => byId.get(id)).filter(Boolean);
+  }, [all, idKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const attemptedRef = useRef(new Set());
+  const onMissingRef = useRef(onMissing);
+  onMissingRef.current = onMissing;
+
+  useEffect(() => {
+    if (!idList.length) return undefined;
+    const have = new Set(getPublicListings().map((l) => String(l.id)));
+    const missing = idList.filter(
+      (id) => !have.has(id) && !attemptedRef.current.has(id)
+    );
+    if (!missing.length) return undefined;
+    missing.forEach((id) => attemptedRef.current.add(id));
+
+    let cancelled = false;
+    (async () => {
+      const res = await mergeListingsFromApi({
+        ids: missing.join(","),
+        page_size: missing.length,
+      });
+      if (cancelled || !res.ok) {
+        // Ruhusu jaribio jingine baadaye (mtandao ulikatika).
+        missing.forEach((id) => attemptedRef.current.delete(id));
+        return;
+      }
+      // Seva ilipuuza `ids` => usihukumu.
+      if (res.count > missing.length) return;
+      const now = new Set(getPublicListings().map((l) => String(l.id)));
+      const gone = missing.filter((id) => !now.has(id));
+      if (gone.length) onMissingRef.current?.(gone);
+    })();
+    return () => { cancelled = true; };
+  }, [idKey, all.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return found;
 }
 
 export function useLiveListings() {
@@ -703,15 +762,6 @@ export function refreshLatestListingsFromApi() {
 let _myListingsUserId = null;
 let _myListingsInFlight = null;
 
-const _SELLER_STATUS_CANDIDATES = [
-  "PENDING_APPROVAL",
-  "REJECTED",
-  "PAUSED",
-  "NEEDS_EDIT",
-  "APPROVED_PENDING_PAYMENT",
-  "PAID_PENDING_APPROVAL",
-];
-
 async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
   try {
     if (refreshUser || _myListingsUserId == null) {
@@ -720,17 +770,23 @@ async function _fetchMyListingsImpl({ refreshUser = false } = {}) {
     }
     if (!_myListingsUserId) return { source: "empty", count: 0 };
 
-    const tasks = [
-      listingsApi.mine(_myListingsUserId, { page_size: 200 }),
-      api.get("/listings/mine/unpaid/?page_size=200").catch(() => null),
-      ..._SELLER_STATUS_CANDIDATES.map((status) =>
-        listingsApi
-          .mine(_myListingsUserId, { status, page_size: 200 })
-          .catch(() => null)
-      ),
-    ];
+    // Requests 2 tu: mine (kurasa hadi 5) + unpaid. Seller anaona hali zote
+    // za tangazo lake kwenye mine, kwa hiyo hatuhitaji ombi kwa kila status.
+    const fetchMinePages = async () => {
+      const out = [];
+      for (let page = 1; page <= 5; page += 1) {
+        const data = await listingsApi.mine(_myListingsUserId, { page_size: 200, page });
+        out.push(data);
+        if (Array.isArray(data) || !data?.next) break;
+      }
+      return out;
+    };
 
-    const results = await Promise.all(tasks);
+    const [minePages, unpaid] = await Promise.all([
+      fetchMinePages(),
+      api.get("/listings/mine/unpaid/?page_size=200").catch(() => null),
+    ]);
+    const results = [...minePages, unpaid];
 
     const byId = new Map();
     for (const data of results) {
@@ -1232,6 +1288,11 @@ export async function fetchListingDetailAsync(id, { force = false } = {}) {
         }
         if (!inPub && !inMine && ["live", "reserved"].includes(normalized.status)) {
           savePublicListings([normalized, ...readKey(PUBLIC_KEY)]);
+        }
+        // Hydrate ya 200 inafuta kila kisichokuwemo; `_extras` inakilinda
+        // kwa dakika 10 ili tangazo lililofunguliwa lisipotee.
+        if (inPub || (!inMine && ["live", "reserved"].includes(normalized.status))) {
+          _extras.set(String(id), { listing: normalized, at: Date.now() });
         }
       }
       return { ok: true, listing: normalized, raw: data, source: "api" };

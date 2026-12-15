@@ -20,7 +20,7 @@ import {
   TrendingDown, Info,
 } from "lucide-react";
 import { COLORS, getCategory, timeAgo, formatTZS } from "./dashboard/components/shared";
-import { usePublicListings } from "../config/listingsStore.js";
+import { useListingsByIds } from "../config/listingsStore.js";
 import {
   useSavedIds,
   useSavedSnapshots,
@@ -37,8 +37,10 @@ export default function SavedPropertiesPage() {
   const toast = useToast();
   const savedIds = useSavedIds();
   const snapshots = useSavedSnapshots();
-  // FIX: usePublicListings() — reactive, inahydrate kutoka API
-  const allListings = usePublicListings();
+  // FIX: useListingsByIds — listings zilizohifadhiwa zinapakiwa kwa ids
+  // (pamoja na sold / nje ya hydrate ya 200). Hapo awali usePublicListings
+  // ilichuja live/reserved tu na kuonyesha "Tangazo halipo tena" kwa uongo.
+  const allListings = useListingsByIds(savedIds);
   const [viewMode, setViewMode] = useState("grid");
   const [searchQuery, setSearchQuery] = useState("");
   const [hydrated, setHydrated] = useState(false);
