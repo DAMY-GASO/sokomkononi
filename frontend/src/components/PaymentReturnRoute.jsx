@@ -7,6 +7,8 @@ import { CheckCircle, AlertTriangle, Loader2 } from "lucide-react";
 import { COLORS } from "../pages/dashboard/components/shared";
 import { useLanguage } from "../context/LanguageContext.jsx";
 import { useDashboardSide } from "../config/dashboardSideStore.js";
+import { useAuth } from "../config/authStore.js";
+import { hydrateUserCreditsFromApi } from "../config/userCreditsStore.js";
 import {
   pollOrderStatus,
   TERMINAL_FAILURE,
@@ -22,6 +24,7 @@ export default function PaymentReturnRoute() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const side = useDashboardSide();
+  const { user } = useAuth();
   const txPath =
     side === "buyer"
       ? "/dashboard/buyer/transactions"
@@ -114,6 +117,13 @@ export default function PaymentReturnRoute() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Baada ya SUCCESS, soma salio jipya (force) ili dashboard isionyeshe cache ya zamani.
+  useEffect(() => {
+    if (stage === "SUCCESS" && user?.id) {
+      Promise.resolve(hydrateUserCreditsFromApi(user.id, { force: true })).catch(() => {});
+    }
+  }, [stage, user?.id]);
 
   return (
     <div

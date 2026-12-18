@@ -7,6 +7,7 @@
 // ============================================================
 
 import React, { useState, useRef, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Package,
   ListChecks,
@@ -39,6 +40,7 @@ import {
 import { useAuth } from "../config/authStore.js";
 import { useLanguage } from "../context/LanguageContext.jsx";
 import { api } from "../api/client.js";
+import { bundlesApi } from "../api/bundles.js";
 
 // Icon resolver
 const ICON_MAP = {
@@ -83,22 +85,12 @@ const TYPE_LABELS = {
   premium: { sw: "Hadhi ya Juu", en: "Premium" },
 };
 
-// Jumla ya salio lililobaki (kwa kulinganisha kabla/baada ya malipo)
-const totalRemaining = (credits) =>
-  credits && typeof credits === "object"
-    ? Object.entries(credits).reduce(
-        (sum, [k, v]) =>
-          k === "services" ? sum : sum + (Number(v?.remaining) || 0),
-        0
-      )
-    : 0;
-
 // Aina zinazomhusu muuzaji (Seller)
 const SELLER_TYPES = ["listing", "boost", "leading", "ads", "premium", "package"];
 // Aina zinazomhusu mnunuzi (Buyer)
 const BUYER_TYPES = ["reservation", "success", "package"];
 
-function BundleCard({ bundle, lang, onBuy, owned }) {
+function BundleCard({ bundle, lang, onBuy }) {
   const Icon = ICON_MAP[bundle.icon] || Package;
   const t = (sw, en) => (lang === "sw" ? sw : en);
   const other = lang === "sw" ? "en" : "sw";
@@ -182,14 +174,9 @@ function BundleCard({ bundle, lang, onBuy, owned }) {
 
       <button
         onClick={() => onBuy(bundle)}
-        disabled={owned}
-        className={`w-full py-2.5 sm:py-3 rounded-xl font-semibold text-xs sm:text-sm transition-colors ${
-          owned
-            ? "bg-page text-muted cursor-not-allowed"
-            : "bg-gold hover:bg-flame text-night"
-        }`}
+        className="w-full py-2.5 sm:py-3 rounded-xl font-semibold text-xs sm:text-sm transition-colors bg-gold hover:bg-flame text-night"
       >
-        {owned ? t("Tayari Unayo", "Already Owned") : t("Nunua Sasa", "Buy Now")}
+        {t("Nunua Sasa", "Buy Now")}
       </button>
     </div>
   );
@@ -333,8 +320,8 @@ export default function BundlesPage({ role = "seller" }) {
 
   const [selectedType, setSelectedType] = useState("all");
   const [payingBundle, setPayingBundle] = useState(null);
-  const lastPurchaseIdRef = useRef(null);
-  const creditsBeforeRef = useRef(0);
+  const initiatingRef = useRef(false); // zuia purchase mbili kwa wakati mmoja
+  const navigate = useNavigate();
   const [notice, setNotice] = useState(null); // {type:"ok"|"pending", text}
 
   const t = (sw, en) => (lang === "sw" ? sw : en);
@@ -360,31 +347,29 @@ export default function BundlesPage({ role = "seller" }) {
       : roleBundles.filter((b) => b.type === selectedType);
 
   const handleBuy = (bundle) => {
-    if (!user) return;
+    if (!user) {
+      navigate("/login");
+      return;
+    }
     setNotice(null);
-    creditsBeforeRef.current = totalRemaining(userCredits);
     setPayingBundle(bundle);
   };
 
+  // PaymentGateway inaita onSuccess baada ya /payments/order-status/ kuthibitisha
+  // SUCCESS (na backend kutoa credits). Hapa tunahitaji tu kusoma salio jipya
+  // kutoka API (force, kwa sababu cache ni dakika 2).
   const handlePaymentSuccess = async () => {
-    if (!user || !payingBundle) return;
-    const delays = [0, 2000, 4000, 6000, 8000];
-    let arrived = false;
-    for (const ms of delays) {
-      if (ms) await new Promise((r) => setTimeout(r, ms));
-      try {
-        const r = await hydrateUserCreditsFromApi(user.id);
-        if (r?.ok && totalRemaining(r.credits) > creditsBeforeRef.current) {
-          arrived = true;
-          break;
-        }
-      } catch (err) {
-        console.warn("[BundlesPage] credit refresh retry failed:", err);
-      }
+    if (!user) return;
+    let ok = false;
+    try {
+      const r = await hydrateUserCreditsFromApi(user.id, { force: true });
+      ok = !!r?.ok;
+    } catch (err) {
+      console.warn("[BundlesPage] credit refresh failed:", err);
     }
     setPayingBundle(null);
     setNotice(
-      arrived
+      ok
         ? {
             type: "ok",
             text: t(
@@ -402,6 +387,13 @@ export default function BundlesPage({ role = "seller" }) {
     );
   };
 
+  const isExpired = (c) => {
+    const d = c?.expiresAt || c?.expires_at;
+    if (!d) return false;
+    const dt = new Date(d);
+    return !Number.isNaN(dt.getTime()) && dt.getTime() < Date.now();
+  };
+
   const allowedCreditKeys = role === "buyer" 
     ? ["reservation", "success"] 
     : ["listing", "boost", "leading", "ads", "premium"];
@@ -412,7 +404,9 @@ export default function BundlesPage({ role = "seller" }) {
         .map(([key, label]) => ({
           key,
           label: label[lang] || label.sw,
-          remaining: userCredits[key]?.remaining || 0,
+          remaining: isExpired(userCredits[key])
+            ? 0
+            : userCredits[key]?.remaining || 0,
         }))
         .filter((c) => c.remaining > 0)
     : [];
@@ -546,7 +540,6 @@ export default function BundlesPage({ role = "seller" }) {
                 bundle={b}
                 lang={lang}
                 onBuy={handleBuy}
-                owned={false}
               />
             ))}
           </div>
@@ -568,39 +561,38 @@ export default function BundlesPage({ role = "seller" }) {
                 "Nunua kifurushi — salio litaingizwa papo hapo",
                 "Buy bundle — credits will be added instantly"
               )}
-              onInitiate={async () => {
+              onInitiate={async ({ methodKey, phone } = {}) => {
+                if (initiatingRef.current) {
+                  return { ok: false, error: new Error("Malipo yanaendelea.") };
+                }
+                initiatingRef.current = true;
                 try {
-                  const purchase = await api.post("/bundles/purchases/", {
-                    bundle: payingBundle.id,
-                  });
-                  const purchaseId =
-                    purchase?.id ||
-                    purchase?.purchase_id ||
-                    purchase?.purchaseId;
+                  // Backend inasoma bei kutoka DB; tunatuma bundle id tu.
+                  const purchase = await bundlesApi.purchases.create(payingBundle.id);
+                  const purchaseId = purchase?.id;
                   if (!purchaseId) {
                     throw new Error("Backend did not return purchase id.");
                   }
-                  lastPurchaseIdRef.current = purchaseId;
-                  const paid = await api.post(
-                    `/bundles/purchases/${purchaseId}/pay/`,
-                    {}
-                  );
-                  const fimipay = paid?.fimipay || paid?.data?.fimipay || {};
-                  try {
-                    if (fimipay?.order_id) {
-                      sessionStorage.setItem("pending_order_id", String(fimipay.order_id));
-                      sessionStorage.setItem("pending_order_amount", String(payingBundle?.price || ""));
-                    }
-                  } catch { /* noop */ }
+                  const paid = await bundlesApi.purchases.pay(purchaseId, {
+                    ...(methodKey ? { payment_method: methodKey } : {}),
+                    ...(phone ? { phone } : {}),
+                  });
+                  const fp = paid?.fimipay || paid?.data?.fimipay || {};
+                  // PaymentGateway inahifadhi pending_order_id yenyewe.
                   return {
                     ok: true,
-                    orderId: fimipay.order_id,
-                    gatewayUrl: fimipay.payment_gateway_url || null,
-                    simulated: !!fimipay.simulated,
-                    environment: fimipay.environment || "live",
+                    orderId: fp.order_id,
+                    gatewayUrl: fp.payment_gateway_url || null,
+                    paymentStatus: paid?.payment_status,
+                    simulated: !!fp.simulated,
+                    environment: fp.environment || "live",
+                    channel: fp.channel,
+                    transid: fp.transid,
                   };
                 } catch (err) {
                   return { ok: false, error: err };
+                } finally {
+                  initiatingRef.current = false;
                 }
               }}
               onCancel={() => setPayingBundle(null)}

@@ -601,6 +601,18 @@ export default function DashboardShell() {
   };
 
   const renderMain = () => {
+    // RBAC: nav inaficha kitufe tu; hapa tunazuia pia URL ya moja kwa moja.
+    if (!canAccessNavKey(side, activeKey, user, roles, staffList)) {
+      return (
+        <main className="flex-1 p-4 sm:p-6 text-center">
+          <div className="rounded-2xl border-2 border-dashed border-hairline p-10 text-center mt-6">
+            <p className="text-muted text-sm">
+              {t("Huna ruhusa ya kufungua sehemu hii.", "You don't have permission to open this section.")}
+            </p>
+          </div>
+        </main>
+      );
+    }
     if (activeKey === "overview") {
       if (side === "seller") {
         return <SellerOverview onNavigate={handleNavClick} />;

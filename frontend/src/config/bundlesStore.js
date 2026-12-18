@@ -101,6 +101,18 @@ function toApi(form) {
   };
 }
 
+// PATCH: tuma sehemu zilizobadilika tu, na kamwe usitume `code`.
+function diffForApi(target, next) {
+  const full = toApi({ ...target, ...next });
+  const base = toApi(target);
+  const out = {};
+  for (const k of Object.keys(full)) {
+    if (k === "code") continue;
+    if (JSON.stringify(full[k]) !== JSON.stringify(base[k])) out[k] = full[k];
+  }
+  return out;
+}
+
 export function getBundles() {
   return read();
 }
@@ -118,6 +130,8 @@ export function getBundlesByType(type) {
 }
 
 export function resetBundles(list) {
+  // Futa timestamp ili hydrate ijayo isitumie cache ya mtumiaji aliyetoka.
+  try { window.localStorage.removeItem(HYDRATED_AT_KEY); } catch { /* noop */ }
   write(Array.isArray(list) ? list : []);
 }
 
@@ -181,11 +195,12 @@ export async function createBundleAsync(form) {
 export async function updateBundleAsync(id, patch) {
   const target = getBundle(id);
   if (!target) return { ok: false, error: new Error("Bundle not found") };
-  if (typeof id !== "number") {
-    return { ok: false, error: new Error("Bundle has no backend id") };
-  }
   try {
-    const raw = await bundlesApi.update(id, toApi({ ...target, ...patch }));
+    const changes = diffForApi(target, patch);
+    if (Object.keys(changes).length === 0) {
+      return { ok: true, bundle: target };
+    }
+    const raw = await bundlesApi.update(id, changes);
     const updated = norm(raw);
     write(read().map((b) => (b.id === id ? updated : b)));
     return { ok: true, bundle: updated };
@@ -207,23 +222,11 @@ export async function removeBundleAsync(id) {
 export async function toggleBundleActiveAsync(id) {
   const target = getBundle(id);
   if (!target) return { ok: false, error: new Error("Bundle not found") };
-  if (typeof id !== "number") {
-    return { ok: false, error: new Error("Bundle has no backend id") };
-  }
   try {
     const raw = await bundlesApi.toggleActive(id);
     const updated = norm(raw) || { ...target, active: !target.active };
     write(read().map((b) => (b.id === id ? updated : b)));
     return { ok: true, active: updated.active };
-  } catch (err) {
-    return { ok: false, error: err };
-  }
-}
-
-export async function purchaseBundleAsync(id, ref = "") {
-  try {
-    const raw = await bundlesApi.purchase(id, ref);
-    return { ok: true, purchase: raw };
   } catch (err) {
     return { ok: false, error: err };
   }

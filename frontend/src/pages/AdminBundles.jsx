@@ -18,7 +18,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 
-import { COLORS, formatTZS } from "./dashboard/components/shared";
+import { formatTZS } from "./dashboard/components/shared";
 import {
   useBundles,
   createBundleAsync,
@@ -124,7 +124,7 @@ function BundleFormModal({ bundle, onSave, onClose, lang, saving, error }) {
       name: { sw: "", en: "" },
       description: { sw: "", en: "" },
       price: 0,
-      credits: {},
+      credits: { listing: 1 },
       validityDays: 90,
       services: [],
       discountPercent: 0,
@@ -139,8 +139,8 @@ function BundleFormModal({ bundle, onSave, onClose, lang, saving, error }) {
 
   const getCreditsForType = (type) => {
     const c = form.credits;
-    if (c && typeof c === "object") return c[type] ?? 1;
-    return Number(c) || 1;
+    if (c && typeof c === "object") return c[type] ?? 0;
+    return Number(c) || 0;
   };
 
   const handleSubmit = (e) => {
@@ -156,6 +156,11 @@ function BundleFormModal({ bundle, onSave, onClose, lang, saving, error }) {
     if (!form.description?.en?.trim())
       missing.push(t("Maelezo (EN)", "Description (EN)"));
     if (!form.price) missing.push(t("Bei (TZS)", "Price (TZS)"));
+    const creditsTotal = Object.values(form.credits || {}).reduce(
+      (sum, v) => sum + (Number(v) || 0),
+      0
+    );
+    if (creditsTotal <= 0) missing.push(t("Salio (angalau 1)", "Credits (at least 1)"));
 
     if (missing.length > 0) {
       setLocalError(
@@ -217,7 +222,14 @@ function BundleFormModal({ bundle, onSave, onClose, lang, saving, error }) {
             </label>
             <select
               value={form.type}
-              onChange={(e) => updateField("type", e.target.value)}
+              onChange={(e) =>
+                setForm((prev) => ({
+                  ...prev,
+                  type: e.target.value,
+                  // Aina ikibadilika, anza upya na credit 1 ya aina mpya
+                  credits: { [e.target.value]: 1 },
+                }))
+              }
               disabled={saving}
               className="w-full border border-hairline rounded-lg px-3 py-2 text-sm disabled:opacity-50"
             >

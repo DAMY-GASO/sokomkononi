@@ -51,7 +51,6 @@ const AllListingsPage = lazy(() => import("./pages/AllListingsPage.jsx"));
 const BrowseProperties = lazy(() => import("./pages/dashboard/components/BrowseProperties.jsx"));
 
 const ProfilePage = lazy(() => import("./pages/ProfilePage.jsx"));
-const BundlesPage = lazy(() => import("./pages/BundlesPage.jsx"));
 const DashboardShell = lazy(() => import("./pages/dashboard/components/DashboardShell.jsx"));
 const AdminDashboard = lazy(() => import("./pages/dashboard/AdminDashboard.jsx"));
 
@@ -185,7 +184,7 @@ function App() {
                   <Route path="/kategoria/:slug" element={<CategoryPage />} />
                   <Route path="/tafuta" element={<BrowseRoute />} />
                   <Route path="/mali-zote" element={<AllListingsPage />} />
-                  <Route path="/bundles" element={<BundlesPage />} />
+                  <Route path="/bundles" element={<Navigate to="/dashboard/bundles" replace />} />
 
                   {/* DASHBOARD */}
                   <Route path="/dashboard/*" element={<DashboardShell />} />
