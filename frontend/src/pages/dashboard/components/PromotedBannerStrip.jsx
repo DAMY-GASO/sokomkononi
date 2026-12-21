@@ -4,7 +4,7 @@ import { COLORS, getCategory, formatTZS } from "./shared";
 import { useActiveBannerAds } from "../../../config/bannerAdsStore.js";
 import { getCategoryIcon } from "../../../config/categoriesStore.js";
 import { useLanguage } from "../../../context/LanguageContext.jsx";
-import MarqueeText from "./MarqueeText.jsx";
+import MarqueeText from "../../../components/MarqueeText.jsx";
 
 // ============================================================
 // PromotedBannerStrip

@@ -53,7 +53,7 @@ import MyReservationsPage from "./MyReservationsPage.jsx";
 import BrowseProperties from "./BrowseProperties.jsx";
 import BottomNav from "../../../components/BottomNav.jsx";
 import PageLoader from "../../../components/PageLoader.jsx";
-import MarqueeText from "./MarqueeText.jsx";
+import MarqueeText from "../../../components/MarqueeText.jsx";
 import SellerOverview from "../seller/SellerOverview.jsx";
 import BuyerOverview from "../buyer/BuyerOverview.jsx";
 import RecentActivityPage from "./RecentActivityPage.jsx";
