@@ -1,0 +1,51 @@
+.mq {
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
+  max-width: 100%;
+}
+.mq__track {
+  display: inline-flex;
+}
+.mq__item {
+  flex: none;
+  margin-inline-end: 32px;
+}
+.mq:not(.mq--run) .mq__item {
+  margin-inline-end: 0;
+}
+
+.mq--run {
+  text-align: left;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent);
+}
+.mq--run .mq__track {
+  animation: mq-scroll var(--mq-duration) linear infinite;
+  animation-delay: 1.5s; /* muda wa kusoma mwanzo */
+}
+/* Simamisha mtu akigusa au kuweka mouse juu yake, ili asome */
+.mq--run:hover .mq__track,
+.mq--run:active .mq__track {
+  animation-play-state: paused;
+}
+@keyframes mq-scroll {
+  to {
+    transform: translateX(calc(-1 * var(--mq-shift)));
+  }
+}
+
+/* Anayezima mwendo kwenye simu: maandishi yanashuka mstari, hayakatwi */
+@media (prefers-reduced-motion: reduce) {
+  .mq {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .mq__track,
+  .mq__item {
+    display: block;
+  }
+  .mq__item {
+    margin-inline-end: 0;
+  }
+}

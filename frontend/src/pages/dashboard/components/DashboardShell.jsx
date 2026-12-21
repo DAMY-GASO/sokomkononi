@@ -53,6 +53,7 @@ import MyReservationsPage from "./MyReservationsPage.jsx";
 import BrowseProperties from "./BrowseProperties.jsx";
 import BottomNav from "../../../components/BottomNav.jsx";
 import PageLoader from "../../../components/PageLoader.jsx";
+import MarqueeText from "./MarqueeText.jsx";
 import SellerOverview from "../seller/SellerOverview.jsx";
 import BuyerOverview from "../buyer/BuyerOverview.jsx";
 import RecentActivityPage from "./RecentActivityPage.jsx";
@@ -395,13 +396,8 @@ export default function DashboardShell() {
     setDashboardSide(side);
   }, [side]);
 
-  useEffect(() => {
-    if (announcements.length === 0) return;
-    const id = setInterval(() => {
-      setTickerIndex((i) => (i + 1) % announcements.length);
-    }, 5000);
-    return () => clearInterval(id);
-  }, [announcements.length]);
+  // Tangazo linalofuata huja baada ya hili kumaliza kuonekana
+  const nextAnnouncement = useCallback(() => setTickerIndex((i) => i + 1), []);
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -1031,12 +1027,13 @@ export default function DashboardShell() {
           return true;
         });
         if (activeAnnouncements.length === 0) return null;
+        const current = activeAnnouncements[tickerIndex % activeAnnouncements.length];
         return (
           <div className="w-full flex items-center gap-2 px-4 py-1.5 text-xs sm:text-sm bg-[rgb(var(--c-page))] text-[rgb(var(--c-ink))] border-b border-[rgb(var(--c-hairline))]">
             <Megaphone size={14} color={COLORS.rust} className="shrink-0" />
-            <span className="truncate">
-              {getAnnouncementMessage(activeAnnouncements[tickerIndex % activeAnnouncements.length], lang)}
-            </span>
+            <MarqueeText key={current.id} className="flex-1 min-w-0" onDone={nextAnnouncement}>
+              {getAnnouncementMessage(current, lang)}
+            </MarqueeText>
           </div>
         );
       })()}

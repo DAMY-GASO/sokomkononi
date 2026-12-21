@@ -1,15 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useCallback } from "react";
 import { Megaphone, MapPin, ChevronRight } from "lucide-react";
 import { COLORS, getCategory, formatTZS } from "./shared";
 import { useActiveBannerAds } from "../../../config/bannerAdsStore.js";
 import { getCategoryIcon } from "../../../config/categoriesStore.js";
 import { useLanguage } from "../../../context/LanguageContext.jsx";
-
-const ROTATION_MS = 5000;
+import MarqueeText from "./MarqueeText.jsx";
 
 // ============================================================
 // PromotedBannerStrip
-// Banner inayozunguka (kila sekunde 5) kwenye Dashboard.
+// Banner inayozunguka (baada ya kichwa kusomeka) kwenye Dashboard.
 // KILA KITU CENTERED + bilingual kamili.
 // ============================================================
 export default function PromotedBannerStrip({ onOpenListing = () => {} }) {
@@ -17,13 +16,8 @@ export default function PromotedBannerStrip({ onOpenListing = () => {} }) {
   const banners = useActiveBannerAds();
   const [index, setIndex] = useState(0);
 
-  useEffect(() => {
-    if (banners.length <= 1) return;
-    const id = setInterval(() => {
-      setIndex((i) => (i + 1) % banners.length);
-    }, ROTATION_MS);
-    return () => clearInterval(id);
-  }, [banners.length]);
+  // Banner inayofuata huja baada ya kichwa cha hii kumaliza kuonekana
+  const nextBanner = useCallback(() => setIndex((i) => i + 1), []);
 
   if (banners.length === 0) return null;
 
@@ -60,16 +54,19 @@ export default function PromotedBannerStrip({ onOpenListing = () => {} }) {
       </div>
 
       {/* Title + Location/Price — centered */}
-      <div className="flex-1 min-w-0 text-center sm:text-left">
-        <p
-          style={{ color: COLORS.sand }}
-          className="text-sm font-semibold truncate"
-        >
-          {banner.listingTitle}
-        </p>
+      <div className="w-full sm:w-auto sm:flex-1 min-w-0 text-center sm:text-left">
+        <div style={{ color: COLORS.sand }} className="text-sm font-semibold">
+          <MarqueeText
+            key={index % banners.length}
+            className="sm:!text-left"
+            onDone={nextBanner}
+          >
+            {banner.listingTitle}
+          </MarqueeText>
+        </div>
         <p
           style={{ color: "rgba(244,247,252,0.6)" }}
-          className="flex items-center justify-center sm:justify-start gap-1 text-body-sm truncate"
+          className="flex items-center flex-wrap justify-center sm:justify-start gap-1 text-body-sm"
         >
           <MapPin size={10} className="shrink-0" /> {banner.location}
           <span className="mx-1">•</span>
