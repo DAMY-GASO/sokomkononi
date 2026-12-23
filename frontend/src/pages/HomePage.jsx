@@ -112,12 +112,12 @@ function HowItWorks() {
   ];
   return (
     <Section>
-      <SectionHeader title={t("Jinsi ya kununua", "How to buy")} />
-      <ol className="grid gap-6 lg:grid-cols-3 lg:gap-10">
+      <SectionHeader align="center" title={t("Jinsi ya kununua", "How to buy")} />
+      <ol className="grid gap-6 lg:grid-cols-3 lg:gap-10 text-center">
         {steps.map(({ title, body }, idx) => (
-          <li key={title} className="flex gap-4 border-t border-current/15 pt-5">
+          <li key={title} className="flex flex-col items-center gap-2 border-t border-current/15 pt-5">
             <span aria-hidden="true" className="text-section tabular-nums text-secondary">{idx + 1}</span>
-            <div>
+            <div className="max-w-xs">
               <h3 className="mb-1 text-section">{title}</h3>
               <p className="text-body-sm leading-relaxed text-secondary">{body}</p>
             </div>

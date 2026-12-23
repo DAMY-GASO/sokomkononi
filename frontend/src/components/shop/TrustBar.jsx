@@ -32,10 +32,10 @@ export default function TrustBar() {
   return (
     <section className="border-y border-[color:rgb(var(--c-hairline))] bg-card">
       <div className="container py-8">
-        <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-7 lg:grid-cols-4">
           {items.map(({ Icon, title, desc }) => (
-            <li key={title} className="flex items-start gap-3">
-              <Icon size={20} strokeWidth={1.9} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />
+            <li key={title} className="flex flex-col items-center gap-2 text-center">
+              <Icon size={24} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-primary" />
               <div className="min-w-0">
                 <h2 className="text-base font-semibold leading-tight text-primary">{title}</h2>
                 <p className="mt-1 text-sm leading-snug text-secondary">{desc}</p>
