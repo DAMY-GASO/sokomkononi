@@ -86,12 +86,11 @@ export function Badge({ variant = "default", className = "", children, icon }) {
 
 export function Eyebrow({ children, className = "" }) { return <span className={cx("eyebrow", className)}>{children}</span>; }
 
-export function SectionHeader({ eyebrow, title, subtitle, action, align = "left", className = "", as: Heading = "h2" }) {
+export function SectionHeader({ title, subtitle, action, align = "left", className = "", as: Heading = "h2" }) {
   const center = align === "center";
   return (
     <div className={cx("flex flex-col gap-3 mb-8 sm:mb-10", center ? "items-center text-center" : "sm:flex-row sm:items-end sm:justify-between", className)}>
       <div className={cx("max-w-2xl", center && "mx-auto")}>
-        {eyebrow && <Eyebrow className="mb-3">{eyebrow}</Eyebrow>}
         {title && <Heading className="text-headline text-primary">{title}</Heading>}
         {subtitle && <p className="mt-3 text-secondary text-body-sm sm:text-body max-w-xl">{subtitle}</p>}
       </div>

@@ -1,8 +1,7 @@
 import React from "react";
 import Breadcrumb from "../Breadcrumb.jsx";
-import { Eyebrow } from "../ui";
 
-export default function PageHeader({ eyebrow, title, subtitle, imageUrl, breadcrumb, children }) {
+export default function PageHeader({ title, subtitle, imageUrl, breadcrumb, children }) {
   return (
     <section className="surface-night noise relative overflow-hidden">
       {imageUrl && (
@@ -24,7 +23,6 @@ export default function PageHeader({ eyebrow, title, subtitle, imageUrl, breadcr
       <div className="container relative py-12 sm:py-16">
         {breadcrumb?.length > 0 && <Breadcrumb items={breadcrumb} className="mb-4" />}
         <div className="max-w-3xl">
-          {eyebrow && <Eyebrow className="mb-3 !text-[rgb(254,164,6)]">{eyebrow}</Eyebrow>}
           <h1 className="text-headline text-white">{title}</h1>
           {subtitle && <p className="mt-3 text-sm sm:text-base text-white/80 leading-relaxed max-w-2xl">{subtitle}</p>}
           {children}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { ArrowRight, Search, MessageSquare, KeyRound, Flame, Star } from "lucide-react";
+import { Flame, Star } from "lucide-react";
 
 import { useLanguage } from "../context/LanguageContext.jsx";
 import { useAuth } from "../config/authStore.js";
@@ -24,7 +24,7 @@ import { useActiveCategories } from "../config/categoriesStore.js";
 import { useContent } from "../config/contentStore.js";
 import { useSavedIds, toggleSaved } from "../config/savedStore.js";
 import { useActiveBannerAds } from "../config/bannerAdsStore.js";
-import { Section, SectionHeader, Card } from "../components/ui";
+import { Section, SectionHeader } from "../components/ui";
 import {
   ROTATION_WINDOW_MS,
   isLeadingListing,
@@ -94,10 +94,9 @@ function ViewAllCategories({ lang }) {
     <div className="mx-auto flex max-w-7xl justify-center px-4 pb-10 pt-2 sm:px-6">
       <Link
         to="/kategoria"
-        className="inline-flex items-center gap-2 rounded-full bg-gold px-6 py-3 text-sm font-bold text-night shadow-sm transition-transform hover:scale-[1.02]"
+        className="text-sm font-semibold text-primary underline underline-offset-4 dark:text-white"
       >
-        {lang === "sw" ? "Ona Kategoria Zote" : "View All Categories"}
-        <ArrowRight size={16} />
+        {lang === "sw" ? "Ona kategoria zote" : "View all categories"}
       </Link>
     </div>
   );
@@ -107,30 +106,24 @@ function HowItWorks() {
   const { lang } = useLanguage();
   const t = (sw, en) => (lang === "sw" ? sw : en);
   const steps = [
-    { Icon: Search, title: t("Tafuta", "Search"), body: t("Chagua mali inayokufaa kwa kutumia vichujio — kategoria, mkoa, bei.", "Find the right property using filters — category, region, price.") },
-    { Icon: MessageSquare, title: t("Wasiliana", "Connect"), body: t("Zungumza na muuzaji moja kwa moja kwenye Deal Room salama.", "Talk to the seller directly inside a secure Deal Room.") },
-    { Icon: KeyRound, title: t("Kamilisha", "Complete"), body: t("Fanya ukaguzi, lipa kwa usalama, na pokea mali yako.", "Inspect, pay securely, and receive your property.") },
+    { title: t("Tafuta", "Search"), body: t("Chuja mali kwa kategoria, mkoa na bei.", "Filter properties by category, region and price.") },
+    { title: t("Wasiliana", "Connect"), body: t("Zungumza na muuzaji moja kwa moja kwenye Deal Room.", "Talk to the seller directly in the Deal Room.") },
+    { title: t("Kamilisha", "Complete"), body: t("Kagua mali, lipa kwa usalama, kisha ipokee.", "Inspect the property, pay securely, then receive it.") },
   ];
   return (
     <Section>
-      <SectionHeader
-        align="center"
-        eyebrow={t("Jinsi Inavyofanya Kazi", "How it works")}
-        title={t("Hatua Tatu Rahisi", "Three simple steps")}
-        subtitle={t("Mchakato mzima umebuniwa uwe rahisi na salama.", "The entire process is designed to be simple and safe.")}
-      />
-      <div className="grid gap-4 lg:grid-cols-3">
-        {steps.map(({ Icon, title, body }, idx) => (
-          <Card key={title} className="relative p-7">
-            <div className="mb-5 flex items-start justify-between">
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[rgba(1,25,87,0.06)] text-primary dark:bg-white/[0.06]"><Icon size={22} /></span>
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-gold text-night text-sm font-black tabular-nums shadow-sm">0{idx + 1}</span>
+      <SectionHeader title={t("Jinsi ya kununua", "How to buy")} />
+      <ol className="grid gap-6 lg:grid-cols-3 lg:gap-10">
+        {steps.map(({ title, body }, idx) => (
+          <li key={title} className="flex gap-4 border-t border-current/15 pt-5">
+            <span aria-hidden="true" className="text-section tabular-nums text-secondary">{idx + 1}</span>
+            <div>
+              <h3 className="mb-1 text-section">{title}</h3>
+              <p className="text-body-sm leading-relaxed text-secondary">{body}</p>
             </div>
-            <h3 className="mb-2 text-section">{title}</h3>
-            <p className="text-body-sm leading-relaxed text-secondary">{body}</p>
-          </Card>
+          </li>
         ))}
-      </div>
+      </ol>
     </Section>
   );
 }
@@ -336,7 +329,6 @@ export default function HomePage() {
         {/* 1. FEATURED LISTINGS */}
         {featured.length > 0 && (
           <FeaturedSection
-            badge={lang === "sw" ? "Zinazopendekezwa" : "Featured"}
             title={lang === "sw" ? "Mali Zinazopendekezwa" : "Featured Listings"}
             subtitle={lang === "sw" ? "Mali zenye kipaumbele cha utafutaji kutoka kwa wauzaji wetu." : "Priority listings from our sellers."}
             listings={featured} viewAllTo="/mali-zote?featured=1" savedIds={savedIds} onToggleSave={handleToggleSave}
@@ -360,7 +352,6 @@ export default function HomePage() {
         {/* 3. ADVERTISED LISTINGS */}
         {advertised.length > 0 && (
           <AdvertisedSection
-            badge={lang === "sw" ? "Matangazo" : "Advertised"}
             title={lang === "sw" ? "Matangazo ya Washirika" : "Sponsored Listings"}
             subtitle={lang === "sw" ? "Mali zilizolipiwa kuonekana hapa." : "Promoted listings from our partners."}
             listings={advertised}
@@ -377,9 +368,7 @@ export default function HomePage() {
         {/* 5. TRENDING */}
         {boosted.length > 0 && (
           <FeaturedSection
-            badge={lang === "sw" ? "Inavuma" : "Trending"}
             title={lang === "sw" ? "Mali Zinazovuma" : "Trending Listings"}
-            subtitle={lang === "sw" ? "Mali zinazopata umaarufu sasa hivi." : "Listings gaining popularity right now."}
             listings={boosted} viewAllTo="/mali-zote?aina=inavuma" savedIds={savedIds} onToggleSave={handleToggleSave}
             cardBadge={{
               icon: <Flame size={10} />,
@@ -393,9 +382,7 @@ export default function HomePage() {
         {/* 6. NEW ARRIVALS */}
         <FeaturedSection
           gridCols="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"
-          badge={lang === "sw" ? "Mali Mpya" : "Just Added"}
           title={lang === "sw" ? "Mali Zilizoongezwa Hivi Karibuni" : "New Arrivals"}
-          subtitle={lang === "sw" ? "Mali zilizowekwa hivi karibuni na wauzaji wetu." : "Fresh listings from our trusted sellers."}
           listings={newArrivals} viewAllTo="/mali-zote"
           viewAllLabel={lang === "sw" ? "Ona Zote" : "See All"}
           savedIds={savedIds} onToggleSave={handleToggleSave}
