@@ -14,12 +14,7 @@ export default function SimilarListings({ listings = [], lang }) {
   return (
     <Section className="bg-[color:rgb(var(--c-page))]">
       <SectionHeader
-        eyebrow={t("Mali Zinazofanana", "Similar Listings")}
-        title={t("Mali Nyingine Zinazofanana", "Other Similar Properties")}
-        subtitle={t(
-          "Mali zilizo kwenye kategoria sawa na unayoiangalia.",
-          "Properties in the same category as the one you're viewing."
-        )}
+        title={t("Mali zinazofanana", "Similar properties")}
         action={
           <Button to="/mali-zote" variant="outline" size="sm" rightIcon={<ArrowRight size={14} />}>
             {t("Ona Zote", "View All")}
