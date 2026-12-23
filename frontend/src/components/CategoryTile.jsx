@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
  * Behaviour:
  *   • If `imageUrl` exists → it becomes the full-tile background, with a
  *     navy gradient scrim so the label is always readable.
- *   • If no image → a navy gradient background with a centered gold icon
+ *   • If no image → a navy background with a centered gold icon
  *     (fallback), so the tile never looks empty.
  *
  * Responsive:
@@ -22,12 +22,10 @@ export default function CategoryTile({ to, label, count, countLabel, imageUrl, I
     <Link
       to={to}
       className="group relative flex w-full min-w-0 flex-col overflow-hidden rounded-2xl
-                 border-[1.5px] border-[color:rgb(var(--c-gold)/0.55)] bg-card
+                 border border-[color:rgb(var(--c-hairline))] bg-card
                  aspect-[4/3] sm:aspect-[5/4]
-                 transition-all duration-200
-                 hover:-translate-y-0.5 hover:border-[color:rgb(var(--c-gold))]
-                 hover:shadow-[0_12px_28px_-14px_rgba(254,164,6,0.6)]
-                 focus-visible:outline-offset-4 active:scale-[0.98]"
+                 transition-colors hover:border-[color:rgb(var(--c-gold))]
+                 focus-visible:outline-offset-4"
     >
       {/* ═══════════════════════════════════════════════════════
           BACKGROUND LAYER
@@ -53,12 +51,12 @@ export default function CategoryTile({ to, label, count, countLabel, imageUrl, I
         </>
       ) : (
         <>
-          {/* Fallback: navy gradient background */}
+          {/* Fallback: navy background */}
           <div
             aria-hidden="true"
             className="absolute inset-0"
             style={{
-              background: "linear-gradient(135deg, #011957 0%, #042475 100%)",
+              background: "#011957",
             }}
           />
           {/* Centered gold icon */}
@@ -68,7 +66,6 @@ export default function CategoryTile({ to, label, count, countLabel, imageUrl, I
                 size={44}
                 strokeWidth={1.4}
                 className="text-gold-ink opacity-85
-                           transition-transform duration-300 group-hover:scale-110
                            sm:size-[52px]"
               />
             )}

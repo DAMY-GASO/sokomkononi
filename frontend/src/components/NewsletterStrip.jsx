@@ -53,13 +53,12 @@ export default function NewsletterStrip({ variant = "compact" }) {
                   dark:bg-transparent dark:border-transparent
                   ${isCompact ? "py-6 sm:py-8" : "py-10 sm:py-14"}`}
     >
-      {/* Dark mode: navy gradient overlay */}
+      {/* Dark mode: mandharinyuma ya navy */}
       <div
         aria-hidden="true"
         className="hidden dark:block absolute inset-0"
         style={{
-          background:
-            "linear-gradient(135deg, #011957 0%, #042475 60%, #010F3A 100%)",
+          background: "#011957",
         }}
       />
 
@@ -124,8 +123,7 @@ export default function NewsletterStrip({ variant = "compact" }) {
                 disabled={busy}
                 className="shrink-0 inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg font-semibold text-sm text-night disabled:opacity-60 transition-opacity hover:opacity-90"
                 style={{
-                  background:
-                    "linear-gradient(135deg, #FEA406 0%, #FD8706 100%)",
+                  background: "#FEA406",
                 }}
               >
                 {busy ? <Loader2 size={14} className="animate-spin" /> : null}

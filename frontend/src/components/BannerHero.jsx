@@ -66,7 +66,7 @@ export default function BannerHero() {
           <div
             className="absolute inset-0"
             style={{
-              background: `linear-gradient(135deg, ${COLORS.night} 0%, #1a2842 100%)`,
+              background: COLORS.night,
             }}
           />
         )}
@@ -103,17 +103,13 @@ export default function BannerHero() {
             {ctaText && b.ctaLink && (
               <Link
                 to={b.ctaLink}
-                className="inline-flex items-center gap-2 mt-7 rounded-full font-semibold px-6 py-3 transition-all hover:-translate-y-0.5"
+                className="inline-flex items-center mt-7 rounded-full font-semibold px-6 py-3 transition-opacity hover:opacity-90"
                 style={{
                   background: COLORS.gold,
                   color: COLORS.night,
-                  boxShadow: "0 10px 28px -10px rgba(254,164,6,0.75)",
                 }}
               >
                 {ctaText}
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5 12h14M12 5l7 7-7 7" />
-                </svg>
               </Link>
             )}
           </div>
@@ -144,7 +140,7 @@ export default function BannerHero() {
                   key={i}
                   onClick={() => setIdx(i)}
                   className={`rounded-full transition-all ${
-                    i === idx ? "w-6 h-1.5 bg-card" : "w-1.5 h-1.5 bg-white/50 hover:bg-white/80"
+                    i === idx ? "w-6 h-1.5 bg-white" : "w-1.5 h-1.5 bg-white/50 hover:bg-white/80"
                   }`}
                   aria-label={`Go to banner ${i + 1}`}
                 />

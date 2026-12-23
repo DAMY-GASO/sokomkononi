@@ -56,8 +56,7 @@ export default function AnnouncementBar() {
       role="status"
       aria-live="polite"
       style={{
-        background:
-          "linear-gradient(90deg, #011957 0%, #042475 50%, #0062FD 100%)",
+        background: "#011957",
       }}
       className="w-full text-white text-xs sm:text-sm"
     >
