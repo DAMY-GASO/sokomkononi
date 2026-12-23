@@ -10,7 +10,7 @@ import { COLORS } from "../../pages/dashboard/components/shared.js";
 
 export default function AdvertisedSection({
   gridCols = "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
-  title, subtitle, badge, listings = [], viewAllTo = "/mali-zote", viewAllLabel, savedIds = [], onToggleSave,
+  title, subtitle, listings = [], viewAllTo = "/mali-zote", viewAllLabel, savedIds = [], onToggleSave,
   banners = []
 }) {
   const { lang } = useLanguage();
@@ -22,11 +22,6 @@ export default function AdvertisedSection({
   return (
     <Section className="bg-[#F4F7FC] dark:bg-night/20">
       <SectionHeader
-        eyebrow={
-          <span className="flex items-center gap-1.5 text-[#0062FD]">
-            <Megaphone size={14} /> {badge}
-          </span>
-        }
         title={title}
         subtitle={subtitle}
         action={<Button to={viewAllTo} variant="outline" size="sm" rightIcon={<ArrowRight size={14} />}>{viewAllLabel || t("Ona Zote", "View All")}</Button>}

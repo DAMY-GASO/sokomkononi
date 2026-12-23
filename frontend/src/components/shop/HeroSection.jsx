@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Search, ArrowRight, ShieldCheck, TrendingUp, Star, MapPin,
-  Sparkles, ChevronRight, Eye, Users, Home, Smartphone,
+  Flame, ChevronRight, Eye, Users, Home, Smartphone,
 } from "lucide-react";
 import { useLanguage } from "../../context/LanguageContext.jsx";
 import SearchBar from "../ui/SearchBar.jsx";
@@ -152,12 +152,12 @@ function TrendingCard({ listing, fallbackLabel }) {
           />
         ) : (
           <div className="absolute inset-0 grid place-items-center" style={{ color: "rgba(255,255,255,0.30)" }}>
-            <Sparkles size={56} strokeWidth={1.2} />
+            <Home size={56} strokeWidth={1.2} />
           </div>
         )}
         <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-wider"
               style={{ background: HERO_ACCENT, color: "#011957" }}>
-          <Sparkles size={10} />
+          <Flame size={10} />
           {fallbackLabel}
         </span>
         {listing.views > 0 && (
@@ -363,19 +363,8 @@ export default function HeroSection({ stats = {}, onBuyNow, onSellNow, onSearch 
       <div className="container relative">
         <div className="grid items-center gap-10 py-16 sm:py-20 lg:grid-cols-12 lg:gap-12 lg:py-28">
           <div className="animate-fade-in-up lg:col-span-7 xl:col-span-6">
-            <span
-              className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 backdrop-blur-sm"
-              style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)" }}
-            >
-              <span className="relative flex h-1.5 w-1.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75" style={{ background: HERO_ACCENT }} />
-                <span className="relative inline-flex h-1.5 w-1.5 rounded-full" style={{ background: HERO_ACCENT }} />
-              </span>
-             
-            </span>
-
             <h1
-              className="mt-5 max-w-[18ch] font-bold leading-[1.05] tracking-[-0.028em] text-[clamp(2rem,5.5vw,3.75rem)]"
+              className="max-w-[18ch] font-bold leading-[1.05] tracking-[-0.028em] text-[clamp(2rem,5.5vw,3.75rem)]"
               style={{ color: "#FFFFFF" }}
             >
               {t("Nunua na uza ", "Buy and sell ")}

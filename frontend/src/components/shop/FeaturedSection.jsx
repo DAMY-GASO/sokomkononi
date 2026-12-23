@@ -9,14 +9,14 @@ import { COLORS } from "../../pages/dashboard/components/shared.js";
 
 // cardBadge = { icon, label, bg?, ink? }
 // bg na ink ni hiari; default ni rangi ya machungwa ya awali.
-export default function FeaturedSection({ gridCols = "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4", title, subtitle, badge, listings = [], viewAllTo = "/mali-zote", viewAllLabel, emptyText, savedIds = [], onToggleSave, cardBadge = null, onLoadMore, loadingMore = false, hasMore = false, loadMoreLabel }) {
+export default function FeaturedSection({ gridCols = "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4", title, subtitle, listings = [], viewAllTo = "/mali-zote", viewAllLabel, emptyText, savedIds = [], onToggleSave, cardBadge = null, onLoadMore, loadingMore = false, hasMore = false, loadMoreLabel }) {
   const { lang } = useLanguage();
   const categories = useActiveCategories();
   const t = (sw, en) => (lang === "sw" ? sw : en);
   return (
     <Section>
       <SectionHeader
-        eyebrow={badge} title={title} subtitle={subtitle}
+        title={title} subtitle={subtitle}
         action={<Button to={viewAllTo} variant="outline" size="sm" rightIcon={<ArrowRight size={14} />}>{viewAllLabel || t("Ona Zote", "View All")}</Button>}
       />
       {listings.length === 0 ? (
@@ -33,7 +33,7 @@ export default function FeaturedSection({ gridCols = "grid-cols-2 sm:grid-cols-3
                 category={cat}
                 Icon={Icon}
                 lang={lang}
-                // Section ikiwa na badge yake, zima ya ndani ya kadi (isijirudie)
+                // Kadi ikiwa na cardBadge, zima ya ndani ya kadi (isijirudie)
                 hidePromoBadge={!!cardBadge}
                 isSaved={savedIds.some((x) => String(x) === String(l.id))}
                 onToggleSave={onToggleSave}
@@ -65,8 +65,8 @@ export default function FeaturedSection({ gridCols = "grid-cols-2 sm:grid-cols-3
               type="button"
               onClick={onLoadMore}
               disabled={loadingMore}
-              className="inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-night shadow-sm transition-transform hover:scale-[1.02] disabled:opacity-60"
-              style={{ background: "linear-gradient(135deg, #FEA406 0%, #FD8706 100%)" }}
+              className="inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-night shadow-sm disabled:opacity-60"
+              style={{ background: "#FEA406" }}
             >
               {loadingMore ? <Loader2 size={16} className="animate-spin" /> : null}
               {loadMoreLabel || t("Ona Zaidi", "Load More")}

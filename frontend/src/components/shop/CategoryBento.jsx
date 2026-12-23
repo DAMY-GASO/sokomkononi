@@ -1,6 +1,5 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight } from "lucide-react";
 import { getCategoryIcon } from "../../config/categoriesStore.js";
 import { useLanguage } from "../../context/LanguageContext.jsx";
 import { Section, SectionHeader } from "../ui";
@@ -15,13 +14,7 @@ export default function CategoryBento({ categories = [], listings = [] }) {
   return (
     <Section className="bg-[color:rgb(var(--c-page))]">
       <SectionHeader
-        align="center"
-        eyebrow={t("Kategoria", "Categories")}
         title={t("Vinjari kwa Kategoria", "Shop by Category")}
-        subtitle={t(
-          "Chagua aina ya mali unayoitafuta — nyumba, viwanja, magari na zaidi.",
-          "Pick the type of property you're looking for — houses, land, cars and more."
-        )}
       />
 
       {/* Responsive grid: 2 cols on phone → 3 on tablet → 4 on desktop */}
@@ -70,9 +63,6 @@ export default function CategoryBento({ categories = [], listings = [] }) {
                 <p className="mt-1 truncate text-xs text-white/75 sm:text-xs">
                   {count} {t("mali", count === 1 ? "listing" : "listings")}
                 </p>
-                <span className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-gold transition-all group-hover:gap-2.5 sm:text-xs">
-                  {t("Tazama", "Shop Now")} <ArrowRight size={12} />
-                </span>
               </div>
             </Link>
           );
