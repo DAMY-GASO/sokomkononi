@@ -1,0 +1,17 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "tz.co.sokomkononi.app",
+      "sha256_cert_fingerprints": [
+        "C0:A3:BE:09:9F:2B:6F:E7:9C:88:4E:14:EB:6C:24:68:72:90:51:32:8D:21:D6:03:25:0B:AA:0C:33:A6:13:88",
+        "4B:D2:F9:36:F7:E9:77:25:D6:FB:6B:F8:4A:85:79:56:20:24:45:FF:FE:3B:63:D2:58:56:52:F9:D5:32:01:F8",
+        "91:05:0D:F5:72:E3:61:AF:3A:DB:5B:6C:D1:22:03:F2:92:81:8B:EF:A5:98:90:3D:94:B1:D8:35:F8:18:1E:3E"
+      ]
+    }
+  }
+]
